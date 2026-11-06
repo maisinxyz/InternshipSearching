@@ -4,14 +4,15 @@ import { BellPlus, Search, SlidersHorizontal, X } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useActionState, useEffect, useState } from 'react';
 import { saveSearch } from '@/lib/actions';
-import { activeCount, EMPTY, toQuery, type Filters } from '@/lib/search';
+import { activeCount, criteriaCount, EMPTY, KIND_LABELS, PREFERRED, SRC_LABELS, toQuery, WHERE_LABELS, type Filters } from '@/lib/search';
 import { Dropdown } from './dropdown';
 
 type Facets = {
   countries: [string, number][]; cities: [string, number][]; companies: { slug: string; name: string; n: number }[];
   terms: [string, number][]; majors: string[]; sizes: string[]; remote: number;
+  categories: [string, number][]; sources: [string, number][];
 };
-type ListKey = 'location' | 'major' | 'company' | 'term' | 'size' | 'mode' | 'type';
+type ListKey = 'location' | 'major' | 'company' | 'term' | 'size' | 'mode' | 'type' | 'where' | 'kind' | 'cat' | 'tier' | 'src';
 
 const POSTED = [['1', 'Past 24 hours'], ['3', 'Past 3 days'], ['7', 'Past week'], ['30', 'Past month']] as const;
 
@@ -57,6 +58,49 @@ export function FilterBar({ filters, facets, signedIn, basePath = '/internships'
       </form>
 
       <div className="flex flex-wrap items-center gap-2">
+        <Dropdown label={<span className="font-bold">{filters.preset === 'mine' ? 'My Criteria' : 'All roles'}</span>} active={filters.preset === 'mine'} panelClass="w-72">
+          {(close) => (
+            <div className="space-y-1">
+              {([['mine', 'My Criteria', 'Local, remote, relocation, visa or worth relocating; technical internships, co-ops and new-grad roles; ranked by fit.'], ['all', 'All roles', 'Every internship, co-op and new-grad role we found, including ones outside your criteria.']] as const).map(([v, name, help]) => (
+                <button key={v} onClick={() => { go({ ...filters, preset: v }); close(); }} className={`block w-full rounded-lg px-2.5 py-2 text-left hover:bg-canvas ${filters.preset === v ? 'bg-brand-soft' : ''}`}>
+                  <span className={`block text-sm font-semibold ${filters.preset === v ? 'text-brand' : ''}`}>{name}</span>
+                  <span className="block text-xs text-muted">{help}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </Dropdown>
+
+        <Dropdown label={`Criteria${criteriaCount(filters) ? ` · ${criteriaCount(filters)}` : ''}`} active={criteriaCount(filters) > 0} panelClass="w-80 max-h-[32rem] overflow-y-auto">
+          <Heading>Why it matched</Heading>
+          {Object.entries(WHERE_LABELS).map(([k, label]) => <Check key={k} k="where" value={k} label={label} />)}
+          <Heading>Role type</Heading>
+          {Object.entries(KIND_LABELS).map(([k, label]) => <Check key={k} k="kind" value={k} label={label} />)}
+          <Heading>Focus</Heading>
+          {facets.categories.map(([c, count]) => <Check key={c} k="cat" value={c} label={`${PREFERRED.includes(c) ? '★ ' : ''}${c[0].toUpperCase()}${c.slice(1)}`} count={count} />)}
+          <Heading>Company tier</Heading>
+          <Check k="tier" value="1" label="Tier 1 (top companies)" /><Check k="tier" value="2" label="Tier 2" />
+          <Heading>Minimum pay (CAD per month)</Heading>
+          <div className="px-2.5 pb-1">
+            <select aria-label="Minimum pay" value={filters.minpay} onChange={(e) => go({ ...filters, minpay: Number(e.target.value) })} className="field py-2">
+              {[0, 4000, 5000, 6500, 8000, 10000].map((v) => <option key={v} value={v}>{v ? `${v.toLocaleString('en-CA')}+ (stated pay only)` : 'Any'}</option>)}
+            </select>
+          </div>
+          <Heading>Source</Heading>
+          {facets.sources.map(([g, count]) => <Check key={g} k="src" value={g} label={SRC_LABELS[g]} count={count} />)}
+          <Heading>Hidden</Heading>
+          <label className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-sm hover:bg-canvas">
+            <input type="checkbox" className="size-4 accent-brand" checked={filters.hidden} onChange={() => go({ ...filters, hidden: !filters.hidden })} />
+            Show jobs I hid
+          </label>
+        </Dropdown>
+
+        <Dropdown label={filters.sort === 'recent' ? 'Newest first' : 'Best match'} panelClass="w-48">
+          {(close) => ([['score', 'Best match'], ['recent', 'Newest first']] as const).map(([v, label]) => (
+            <button key={v} onClick={() => { go({ ...filters, sort: v }); close(); }} className={`block w-full rounded-lg px-2.5 py-1.5 text-left text-sm hover:bg-canvas ${filters.sort === v ? 'font-semibold text-brand' : ''}`}>{label}</button>
+          ))}
+        </Dropdown>
+
         <Dropdown label={`Location${n('location')}`} active={filters.location.length > 0} panelClass="w-72 max-h-96 overflow-y-auto">
           <Check k="location" value="Remote" count={facets.remote} />
           <Heading>Countries</Heading>

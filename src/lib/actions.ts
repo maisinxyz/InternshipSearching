@@ -37,6 +37,37 @@ export async function toggleSave(jobId: string): Promise<boolean> {
   return !removed;
 }
 
+// ---- Hide / applied ----------------------------------------------------------
+export async function setHidden(jobId: string, hidden: boolean): Promise<boolean> {
+  const user = await requireUser('/internships');
+  if (!getJob(jobId)) throw new Error('Job not found');
+  const conn = db();
+  if (hidden) conn.prepare('INSERT OR IGNORE INTO hidden_jobs (user_id, job_id, created_at) VALUES (?, ?, ?)').run(user.id, jobId, now());
+  else conn.prepare('DELETE FROM hidden_jobs WHERE user_id = ? AND job_id = ?').run(user.id, jobId);
+  revalidatePath('/internships');
+  return hidden;
+}
+
+/** Marks a job applied: adds it to the tracker as "applied" (or advances it from "saved"), stamped with today's date. */
+export async function markApplied(jobId: string, applied: boolean): Promise<boolean> {
+  const user = await requireUser('/internships');
+  const job = getJob(jobId);
+  if (!job) throw new Error('Job not found');
+  const conn = db();
+  const at = now();
+  const existing = conn.prepare('SELECT id, stage FROM applications WHERE user_id = ? AND job_id = ?').get(user.id, jobId) as { id: string; stage: string } | undefined;
+  if (applied) {
+    if (!existing) conn.prepare('INSERT INTO applications (id, user_id, job_id, company, title, url, stage, applied_on, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id(), user.id, jobId, job.company_name, job.title, job.url, 'applied', at.slice(0, 10), at, at);
+    else if (existing.stage === 'saved') conn.prepare("UPDATE applications SET stage = 'applied', applied_on = COALESCE(applied_on, ?), updated_at = ? WHERE id = ?").run(at.slice(0, 10), at, existing.id);
+  } else if (existing && existing.stage === 'applied') {
+    conn.prepare("UPDATE applications SET stage = 'saved', applied_on = NULL, updated_at = ? WHERE id = ?").run(at, existing.id);
+  }
+  revalidatePath('/tracker');
+  revalidatePath('/internships');
+  return applied;
+}
+
 // ---- Saved searches & alerts ------------------------------------------------
 const alertsSchema = z.enum(['off', 'daily', 'instant']);
 

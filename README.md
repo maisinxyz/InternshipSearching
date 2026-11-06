@@ -37,6 +37,12 @@ npm run worker         # keep running: re-checks due boards every minute (30-min
 Code layout: `src/lib` (db, collectors, taxonomy, search, auth, actions, ai), `src/components`, `src/app`.
 Add employers in `src/lib/sources.ts`, then `node --experimental-strip-types scripts/logos.ts` and `npm run collect`.
 
+## My Criteria
+`config/criteria.ts` is the one place to tune locations (Metro Vancouver), keywords, the "worth relocating" pay bar, refresh
+intervals and the AI budget; `config/companies.json` lists boards and `config/top_companies.json` the tiers. After editing,
+run `npm run reevaluate` (no network). Other commands: `npm run enrich` (Gemini similarity and borderline review; needs
+`GEMINI_API_KEY`, optional), `npm run calibrate`, `npm run worker`. Sourcing details: `docs/sourcing.md`.
+
 ## Checks
 
 `npm run typecheck`, `npm test` (taxonomy, collector normalization, filters), `npm run build`.

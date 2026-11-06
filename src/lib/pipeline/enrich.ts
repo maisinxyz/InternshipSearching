@@ -9,7 +9,7 @@ import { evaluate, type EvalContext, type Evaluation, type Review } from './eval
 import { reviewJobs, type ReviewJob } from './review.ts';
 import { embedText, newUsage, semanticPoints, similarities, type Usage } from './semantic.ts';
 
-export const EVAL_COLS = ['role_kind', 'category', 'passes', 'score', 'badges', 'reasons', 'pay_cad_month', 'pay_parse', 'remote_scope'] as const;
+export const EVAL_COLS = ['role_kind', 'category', 'passes', 'score', 'badges', 'reasons', 'pay_cad_month', 'pay_parse', 'remote_scope', 'tier'] as const;
 
 export type StoredJob = {
   id: string; title: string; locations: string; description: string; posted_at: string | null; employment_type: string | null; company: string;

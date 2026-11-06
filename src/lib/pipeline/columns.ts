@@ -12,5 +12,6 @@ export function evalColumns(ev: Evaluation) {
     pay_cad_month: ev.pay?.cadMonth ?? null,
     pay_parse: ev.pay ? JSON.stringify(ev.pay) : null,
     remote_scope: ev.remote,
+    tier: ev.reasons.tier,
   };
 }
