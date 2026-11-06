@@ -40,11 +40,16 @@ export const criteria = {
         'West Vancouver', 'Delta', 'Port Coquitlam', 'Port Moody', 'Maple Ridge', 'Pitt Meadows', 'White Rock', 'Chilliwack', 'Mission',
         'Anmore', 'Belcarra', 'Bowen Island', 'Tsawwassen', 'Ladner',
       ],
+      // Names shared with places elsewhere (Richmond VA, Surrey UK, ...): only count with BC / British Columbia / Canada nearby.
+      ambiguousPlaces: ['Richmond', 'Surrey', 'Langley', 'Delta', 'Mission', 'White Rock'],
       aliases: ['Greater Vancouver', 'Metro Vancouver', 'Lower Mainland', 'Fraser Valley', 'Vancouver, BC', 'Vancouver, British Columbia'],
     },
     // Remote counts only when open to Canada or the world; these phrases mark it as restricted elsewhere.
     remote: {
-      markers: ['\\bremote\\b', 'work from home', '\\bWFH\\b', '\\bdistributed\\b', 'work from anywhere', 'virtual'],
+      // Looked for in location fields and the title.
+      markers: ['\\bremote\\b', 'work from home', '\\bWFH\\b', '\\bdistributed\\b', 'work from anywhere', 'telecommute'],
+      // Looked for in the description (stricter, to avoid "distributed systems" and "remote-friendly" company boilerplate).
+      textPatterns: ['\\b(fully|100%|entirely) remote\\b', 'remote[- ](first|position|role|opportunity|internship|work)\\b', 'this (role|position|internship) (is|can be) (done )?(fully )?remote', 'work(ing)? remotely', 'work from home'],
       openMarkers: ['\\bcanada\\b', 'worldwide', 'anywhere', '\\bglobal(ly)?\\b', 'north america'],
       restrictedMarkers: [
         '\\b(US|USA|U\\.S\\.|United States)[- ]only\\b', 'remote[ ,(:/-]+(in )?(the )?(US|USA|U\\.S\\.|United States)\\b', 'remote[ ,(:/-]+(UK|United Kingdom|EU|Europe|India|Germany|France|Australia)\\b',
@@ -53,14 +58,17 @@ export const criteria = {
       ],
     },
     relocation: {
+      // Strong evidence; the bare word "relocation" alone only counts as "unclear".
+      weak: ['relocation'],
       patterns: [
-        'relocation (assistance|support|package|bonus|stipend|benefit|allowance|reimbursement|provided|offered|available)', 'relocation',
+        'relocation (assistance|support|package|bonus|stipend|benefit|allowance|reimbursement|provided|offered|available)',
         'housing (stipend|allowance|assistance|provided|support)', 'accommodation (provided|stipend|allowance)',
         '(travel|flight|airfare) (reimbursement|stipend|allowance|covered|provided|support)', 'we (will )?(cover|pay for|reimburse) (your )?(travel|flights?|relocation|housing)',
       ],
       negative: ['no relocation', 'relocation (is )?not (provided|offered|available)', 'unable to (offer|provide) relocation', 'without relocation'],
     },
     visa: {
+      weak: ['\\bvisas?\\b', 'sponsor', 'work permit'],
       patterns: [
         'visa sponsorship', 'sponsor(s|ing)? (a )?(work )?visas?', 'work (permit|visa) (support|assistance|sponsorship)', 'immigration (support|assistance|sponsorship)',
         '\\bTN\\b visa', '\\bH-?1B\\b', '\\bJ-?1\\b', '\\bF-?1\\b.{0,20}\\b(CPT|OPT)\\b', '\\bOPT\\b', 'international (students|candidates) (are )?(welcome|encouraged|eligible)',
