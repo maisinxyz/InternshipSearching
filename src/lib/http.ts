@@ -39,9 +39,11 @@ export async function fetchJson(url: string, cond: Conditional = {}, init: Reque
       const etag = res.headers.get('etag'), lastModified = res.headers.get('last-modified');
       if (res.status === 304) return { notModified: true, etag: etag ?? cond.etag ?? null, lastModified: lastModified ?? cond.lastModified ?? null };
       if (res.status === 429 || res.status >= 500) {
-        const retryAfter = Number(res.headers.get('retry-after'));
+        // Honor the server's hint: Retry-After, or Google's "retryDelay": "32s" in the error body.
+        const body = res.status === 429 ? await res.text().catch(() => '') : '';
+        const hinted = Math.max(Number(res.headers.get('retry-after')) || 0, Number(body.match(/"retryDelay":\s*"(\d+(?:\.\d+)?)s"/)?.[1]) || 0);
         lastError = new HttpError(res.status, url);
-        if (attempt < maxRetries) { await sleep(retryAfter > 0 ? Math.min(retryAfter, 60) * 1000 : 1000 * 2 ** attempt + Math.random() * 500); continue; }
+        if (attempt < maxRetries) { await sleep(hinted > 0 ? Math.min(hinted, 90) * 1000 + Math.random() * 500 : 1000 * 2 ** attempt + Math.random() * 500); continue; }
         throw lastError;
       }
       if (!res.ok) throw new HttpError(res.status, url); // 4xx other than 429 is permanent: don't retry

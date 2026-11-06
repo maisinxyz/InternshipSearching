@@ -10,7 +10,7 @@ async function pass(force: boolean) {
   const r = await collectDue(force, log, watch ? 'worker' : 'cli');
   if (r.skipped) return;
   const emailed = await sendAlertEmails(log);
-  log(`checked ${r.checked} sources: ${r.added} new, ${r.updated} updated, ${r.closed} closed, ${r.failed} failed; ${r.alerts} alert matches, ${emailed} emails`);
+  log(`checked ${r.checked} sources: ${r.added} new, ${r.updated} updated, ${r.closed} closed, ${r.failed} failed; ${r.alerts} alert matches, ${emailed} emails; AI: ${r.aiNote ?? `${r.embedded} embedded, ${r.reviewed} reviewed, ${r.tokens} tokens`}`);
 }
 
 await pass(!watch);

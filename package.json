@@ -11,7 +11,9 @@
     "test": "vitest run",
     "collect": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts",
     "worker": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts --watch",
-    "reevaluate": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/reevaluate.ts"
+    "reevaluate": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/reevaluate.ts",
+    "calibrate": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/calibrate.ts",
+    "enrich": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/enrich.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",

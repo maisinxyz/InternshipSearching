@@ -1,7 +1,7 @@
 // Stages 2 and 3: deterministic filters, location rules and keyword scoring. Pure: no I/O.
 import { criteria } from '../../../config/criteria.ts';
 import { locationFacts, type RemoteScope } from '../facts/location.ts';
-import { bestPay, parsePay, type PayParse, type Rates } from '../facts/pay.ts';
+import { bestPay, parsePay, toCadMonth, type PayParse, type Rates } from '../facts/pay.ts';
 import { relocationSupport, visaSupport, type Support } from '../facts/text.ts';
 import { parsePlace } from '../taxonomy.ts';
 import { tierOf } from './tiers.ts';
@@ -19,6 +19,16 @@ export type RoleKind = 'internship' | 'co-op' | 'new_grad';
 export type BadgeKind = 'local' | 'remote' | 'relocation' | 'visa' | 'worth_relocating';
 export type Badge = { kind: BadgeKind; label: string; detail?: string };
 export type EvalInput = { title: string; company: string; locations: string[]; text: string; employmentType?: string | null; posted: string | null };
+/** Facts a reviewer (the LLM stage) extracted for ambiguous postings. It only fills gaps; it never overrides a clear regex result. */
+export type Review = {
+  remote: 'yes' | 'no' | 'unclear'; // can someone in Canada work it remotely
+  relocation: 'yes' | 'no' | 'unclear';
+  visa: 'yes' | 'no' | 'unclear';
+  pay: { min: number | null; max: number | null; currency: string | null; period: 'hour' | 'week' | 'month' | 'year' | null } | null;
+  relevance: number | null; // 0-10 fit with firmware/embedded/robotics/low-level roles
+  note: string;
+};
+export type EvalContext = { rates: Rates; now?: number; semPoints?: number; review?: Review | null };
 export type KeywordHit = { term: string; where: 'title' | 'description'; points: number };
 
 export type Evaluation = {
@@ -41,6 +51,9 @@ export type Evaluation = {
     relocation: Support;
     visa: Support;
     worth: { ok: boolean; detail: string } | null;
+    semPoints: number;
+    reviewAdjust: number;
+    reviewed: boolean;
   };
 };
 
@@ -82,10 +95,10 @@ function worthRelocating(tier: 1 | 2 | null, pay: PayParse | null, category: str
 
 const blank = (reason: string, roleKind: RoleKind | null, support: Support): Evaluation => ({
   roleKind, passes: false, excluded: reason, category: null, score: 0, badges: [], pay: null, payAmbiguous: false, remote: null, ambiguity: [],
-  reasons: { tier: null, hits: [], negatives: [], local: null, remoteNote: null, relocation: support, visa: support, worth: null },
+  reasons: { tier: null, hits: [], negatives: [], local: null, remoteNote: null, relocation: support, visa: support, worth: null, semPoints: 0, reviewAdjust: 0, reviewed: false },
 });
 
-export function evaluate(job: EvalInput, ctx: { rates: Rates; now?: number }): Evaluation {
+export function evaluate(job: EvalInput, ctx: EvalContext): Evaluation {
   const none: Support = { value: 'none', excerpt: null };
   const roleKind = roleKindOf(job.title, job.employmentType);
   if (!roleKind) return blank('Not an internship, co-op or new-grad role', null, none);
@@ -95,12 +108,23 @@ export function evaluate(job: EvalInput, ctx: { rates: Rates; now?: number }): E
   if (ageDays > schedule.staleJobDays) return blank(`Posted more than ${schedule.staleJobDays} days ago`, roleKind, none);
 
   const loc = locationFacts({ locations: job.locations, title: job.title, text: job.text });
-  const relocation = relocationSupport(job.text);
-  const visa = visaSupport(job.text);
+  const review = ctx.review ?? null;
+  // A review fills only what the text left unclear.
+  const settle = (found: Support, said: 'yes' | 'no' | 'unclear' | undefined): Support =>
+    found.value === 'unclear' && said && said !== 'unclear' ? { value: said, excerpt: `Reviewed: ${review?.note ?? ''}`.trim() } : found;
+  const relocation = settle(relocationSupport(job.text), review?.relocation);
+  const visa = settle(visaSupport(job.text), review?.visa);
+  if (loc.remote === 'unknown' && review?.remote && review.remote !== 'unclear') loc.remote = review.remote === 'yes' ? 'open' : 'restricted';
   const inCanada = job.locations.some((l) => parsePlace(l).country === 'Canada') || Boolean(loc.local);
   const currency = inCanada ? 'CAD' : 'USD';
   const allPay = parsePay(job.text, currency, ctx.rates);
-  const pay = bestPay(allPay, currency);
+  let pay = bestPay(allPay, currency);
+  const rp = review?.pay;
+  if (!pay && rp?.min && rp.period && rp.currency && ctx.rates[rp.currency]) {
+    const rate = ctx.rates[rp.currency], max = rp.max ?? rp.min;
+    const lo = toCadMonth(rp.min, rp.period, rate), hi = toCadMonth(max, rp.period, rate);
+    pay = { raw: 'Reviewed', currency: rp.currency, currencyAssumed: false, period: rp.period, periodAssumed: false, min: rp.min, max, cadMonthMin: lo, cadMonthMax: hi, cadMonth: Math.round((lo + hi) / 2), rateToCad: rate };
+  }
   const payAmbiguous = !pay && /\$\s?\d|salary|compensation|pay range|hourly/i.test(job.text);
   const kw = scoreKeywords(job.title, job.text);
   const tier = tierOf(job.company);
@@ -108,7 +132,7 @@ export function evaluate(job: EvalInput, ctx: { rates: Rates; now?: number }): E
   // Why it passes (Section 3): any of local / remote / relocation / visa, else "worth relocating".
   const badges: Badge[] = [];
   if (loc.local) badges.push({ kind: 'local', label: 'Local', detail: loc.local });
-  if (loc.remote === 'open') badges.push({ kind: 'remote', label: 'Remote', detail: /canada/i.test(loc.remoteNote ?? '') ? 'Canada-eligible' : 'Worldwide' });
+  if (loc.remote === 'open') badges.push({ kind: 'remote', label: 'Remote', detail: review?.remote === 'yes' && !/canada|worldwide|anywhere/i.test(loc.remoteNote ?? '') ? 'Canada-eligible (reviewed)' : /canada/i.test(loc.remoteNote ?? '') ? 'Canada-eligible' : 'Worldwide' });
   if (loc.remote === 'unknown') badges.push({ kind: 'remote', label: 'Remote', detail: 'Scope unclear' });
   if (relocation.value === 'yes') badges.push({ kind: 'relocation', label: 'Relocation support' });
   if (visa.value === 'yes') badges.push({ kind: 'visa', label: 'Visa sponsor' });
@@ -118,7 +142,9 @@ export function evaluate(job: EvalInput, ctx: { rates: Rates; now?: number }): E
     if (worth.ok) badges.push({ kind: 'worth_relocating', label: 'Worth relocating', detail: worth.detail });
   }
 
-  const score = Math.max(0, Math.min(100, scoring.technicalTitleBase + Math.max(-30, Math.min(60, kw.sum)) + (tier === 1 ? scoring.tierBoost.tier1 : tier === 2 ? scoring.tierBoost.tier2 : 0)));
+  const semPoints = ctx.semPoints ?? 0;
+  const reviewAdjust = review?.relevance != null ? Math.round((review.relevance - 5) * 1.5 * 10) / 10 : 0;
+  const score = Math.max(0, Math.min(100, Math.round((scoring.technicalTitleBase + Math.max(-30, Math.min(60, kw.sum)) + (tier === 1 ? scoring.tierBoost.tier1 : tier === 2 ? scoring.tierBoost.tier2 : 0) + semPoints + reviewAdjust) * 10) / 10));
   const ambiguity: string[] = [];
   if (loc.remote === 'unknown') ambiguity.push('remote_scope');
   if (relocation.value === 'unclear') ambiguity.push('relocation');
@@ -131,6 +157,6 @@ export function evaluate(job: EvalInput, ctx: { rates: Rates; now?: number }): E
 
   return {
     roleKind, passes: excluded === null, excluded, category: kw.category, score, badges, pay, payAmbiguous, remote: loc.remote, ambiguity,
-    reasons: { tier, hits: kw.hits, negatives: kw.neg, local: loc.local, remoteNote: loc.remoteNote, relocation, visa, worth },
+    reasons: { tier, hits: kw.hits, negatives: kw.neg, local: loc.local, remoteNote: loc.remoteNote, relocation, visa, worth, semPoints, reviewAdjust, reviewed: Boolean(review) },
   };
 }

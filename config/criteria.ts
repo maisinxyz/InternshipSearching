@@ -105,8 +105,9 @@ export const criteria = {
     descriptionCharsScanned: 3000,
     tierBoost: { tier1: 8, tier2: 4 },
     semanticMaxPoints: 20, // similarity to an ideal role maps onto 0..this
-    semanticFloor: 0.35, // cosine similarity at or below this adds nothing
-    semanticCeiling: 0.75, // similarity at or above this adds the max
+    // Calibrated on 300 real postings (npm run calibrate): technical roles score ~0.58-0.68, non-technical ~0.51-0.59.
+    semanticFloor: 0.56, // cosine similarity at or below this adds nothing
+    semanticCeiling: 0.68, // similarity at or above this adds the max
     minScore: 10, // jobs below this are hidden by "My Criteria"
     uncertainBand: [10, 18] as [number, number], // scores inside this band may go to LLM review
     // Preferred roles get boosted, never required.
@@ -190,12 +191,17 @@ export const criteria = {
 
   // ---- AI (Gemini) ----------------------------------------------------------------
   ai: {
-    reviewModel: 'gemini-2.5-flash-lite', // verified against Google's docs when the stage was built
-    embeddingModel: 'gemini-embedding-001',
+    reviewModel: 'gemini-3.5-flash-lite', // override with GEMINI_MODEL; verified against the live models list on 2026-11-06
+    embeddingModel: 'gemini-embedding-001', // override with GEMINI_EMBEDDING_MODEL
+    embeddingDims: 768,
     tokenBudgetPerRun: 60_000, // LLM stage stops once this is spent; scoring falls back to keywords + similarity
     reviewBatchSize: 8,
     snippetChars: 800,
-    embedChars: 1200, // title + condensed description sent for embedding
+    embedChars: 700, // title + condensed description sent for embedding
+    embedBatchSize: 25,
+    embedMaxPerRun: 200, // new texts embedded per run; the rest are picked up on later runs (npm run enrich -- --all for a full backfill)
+    embedTokensPerMinute: 20_000, // stay under the API's per-minute token quota (free tier: 30k)
+    generateMinGapMs: 4_500, // spacing between review calls (free tier allows roughly 15 per minute)
   },
 
   // ---- Alerts -----------------------------------------------------------------------

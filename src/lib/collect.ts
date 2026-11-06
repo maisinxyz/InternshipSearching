@@ -17,6 +17,7 @@ import type { Rates } from './facts/pay.ts';
 import { contentHash, dedupeKey, normalizeUrl } from './pipeline/dedupe.ts';
 import { evaluate, roleKindOf } from './pipeline/evaluate.ts';
 import { evalColumns } from './pipeline/columns.ts';
+import { enrichJobs, EVAL_COLS, evaluateStored, JOB_FOR_EVAL, storedContext, type StoredJob } from './pipeline/enrich.ts';
 
 export { htmlToText };
 export type { Listing };
@@ -58,7 +59,6 @@ export function seedSources() {
 
 type SourceRow = { id: string; company_slug: string; type: SourceType; board: string; interval_min: number; last_run_at: string | null; etag?: string | null; last_modified?: string | null; fail_count?: number };
 
-const EVAL_COLS = ['role_kind', 'category', 'passes', 'score', 'badges', 'reasons', 'pay_cad_month', 'pay_parse', 'remote_scope'] as const;
 
 export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ found: number; added: number; updated: number; closed: number; notModified?: boolean; skipped?: boolean; message?: string }> {
   const conn = db();
@@ -80,7 +80,8 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
       return { found: 0, added: 0, updated: 0, closed: 0, notModified: true };
     }
     const listings = board.listings.filter((l) => roleKindOf(l.title, l.employmentType));
-    const existing = new Map((conn.prepare('SELECT id, content_hash FROM jobs WHERE source_id = ?').all(src.id) as { id: string; content_hash: string | null }[]).map((r) => [r.id, r.content_hash]));
+    type Prev = Pick<StoredJob, 'content_hash' | 'sem_points' | 'sem_hash' | 'review' | 'review_hash'>;
+    const existing = new Map((conn.prepare('SELECT id, content_hash, sem_points, sem_hash, review, review_hash FROM jobs WHERE source_id = ?').all(src.id) as (Prev & { id: string })[]).map((r) => [r.id, r as Prev]));
     const aliases = new Set((conn.prepare('SELECT s.job_id FROM job_sources s JOIN jobs j ON j.id = s.job_id WHERE s.source_id = ? AND j.source_id != ?').all(src.id, src.id) as { job_id: string }[]).map((r) => r.job_id));
     const upsert = conn.prepare(`INSERT INTO jobs (id, source_id, company_slug, title, url, locations, places, country, city, remote, work_mode,
       employment_type, term, pay, pay_text, deadline, posted_at, first_seen_at, last_seen_at, description, summary, skills, majors, qualifications,
@@ -105,7 +106,11 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
       if (seen.has(jobId)) continue;
       const n = normalize(l);
       const companyName = l.company?.trim() || company;
-      const ev = evaluate({ title: n.title, company: companyName, locations: n.locations, text: n.description, employmentType: l.employmentType, posted: n.posted_at }, { rates: fx });
+      const hash = contentHash(n.title, n.locations, n.description);
+      // Keep the semantic score and review only while the posting's content is unchanged.
+      const prev = existing.get(jobId);
+      const carried = prev ? storedContext({ ...prev, content_hash: prev.content_hash === hash ? hash : null }) : {};
+      const ev = evaluate({ title: n.title, company: companyName, locations: n.locations, text: n.description, employmentType: l.employmentType, posted: n.posted_at }, { rates: fx, ...carried });
       if (lead && !ev.passes) continue; // lead lists keep only what passes; a job that stops passing closes after N misses
       seen.add(jobId);
       const companySlug = l.company?.trim() ? ensureCompany(companyName) : src.company_slug;
@@ -117,8 +122,7 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
         if (dup) { addRef.run(dup, src.id, urlKey, at); touch.run(at, dup); seenAliases.add(dup); continue; }
         added++;
       }
-      const hash = contentHash(n.title, n.locations, n.description);
-      const changed = existing.has(jobId) && existing.get(jobId) !== null && existing.get(jobId) !== hash;
+      const changed = Boolean(prev && prev.content_hash !== null && prev.content_hash !== hash);
       if (changed) updated++;
       const cols = evalColumns(ev);
       const employmentType = ev.roleKind === 'new_grad' ? 'New Grad' : n.employment_type;
@@ -163,14 +167,12 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
 export async function reevaluateAll(): Promise<{ total: number; passing: number }> {
   const conn = db();
   const { rates } = await getRates();
-  const rows = conn.prepare(`SELECT j.id, j.title, j.locations, j.description, j.posted_at, j.employment_type, c.name AS company
-    FROM jobs j JOIN companies c ON c.slug = j.company_slug WHERE j.closed_at IS NULL`).all() as { id: string; title: string; locations: string; description: string; posted_at: string | null; employment_type: string | null; company: string }[];
+  const rows = conn.prepare(`${JOB_FOR_EVAL} WHERE j.closed_at IS NULL`).all() as StoredJob[];
   const set = conn.prepare(`UPDATE jobs SET ${EVAL_COLS.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`);
   let passing = 0;
   conn.exec('BEGIN');
   for (const r of rows) {
-    const ev = evaluate({ title: r.title, company: r.company, locations: JSON.parse(r.locations), text: r.description, employmentType: r.employment_type, posted: r.posted_at }, { rates });
-    const cols = evalColumns(ev);
+    const cols = evalColumns(evaluateStored(r, rates)); // keeps stored semantic scores and reviews for unchanged content
     passing += cols.passes;
     set.run(...EVAL_COLS.map((c) => cols[c]), r.id);
   }
@@ -214,12 +216,12 @@ export const releaseLock = () => { db().prepare('DELETE FROM kv WHERE key = ?').
 /** A failing source waits 2x, 4x, 8x, 16x its interval before the next try. */
 export const effectiveIntervalMin = (s: Pick<SourceRow, 'interval_min' | 'fail_count'>) => s.interval_min * 2 ** Math.min(s.fail_count ?? 0, 4);
 
-export type RunSummary = { skipped: boolean; runId: string | null; checked: number; added: number; updated: number; closed: number; failed: number; alerts: number };
+export type RunSummary = { skipped: boolean; runId: string | null; checked: number; added: number; updated: number; closed: number; failed: number; alerts: number; embedded: number; reviewed: number; tokens: number; aiNote: string | null };
 
 /** Collect every source whose interval has elapsed (or all, with force). */
 export async function collectDue(force = false, log: (m: string) => void = () => {}, trigger: RunTrigger = 'cli'): Promise<RunSummary> {
   seedSources();
-  if (!acquireLock()) { log('another run is in progress; skipping'); return { skipped: true, runId: null, checked: 0, added: 0, updated: 0, closed: 0, failed: 0, alerts: 0 }; }
+  if (!acquireLock()) { log('another run is in progress; skipping'); return { skipped: true, runId: null, checked: 0, added: 0, updated: 0, closed: 0, failed: 0, alerts: 0, embedded: 0, reviewed: 0, tokens: 0, aiNote: null }; }
   const conn = db();
   const runId = id();
   conn.prepare('INSERT INTO run_log (id, started_at, trigger) VALUES (?, ?, ?)').run(runId, now(), trigger);
@@ -246,10 +248,19 @@ export async function collectDue(force = false, log: (m: string) => void = () =>
         }
       }
     }));
+    // Stages 4 and 5 (Gemini). Optional: any failure leaves keyword scores in place.
+    let ai = { embedded: 0, reviewed: 0, tokens: 0, llmCalls: 0, embeddings: 0, note: null as string | null };
+    try {
+      const e = await enrichJobs({ log });
+      ai = { embedded: e.embedded, reviewed: e.reviewed, tokens: e.usage.tokens, llmCalls: e.usage.llmCalls, embeddings: e.usage.embeddings, note: e.skipped };
+      if (e.skipped) log(e.skipped); else log(`ai: ${e.usage.embeddings} embedded, ${e.reviewed} reviewed in ${e.usage.llmCalls} calls, ${e.usage.tokens} tokens`);
+    } catch (e) {
+      log(`ai stages failed: ${(e as Error).message}`);
+    }
     const alerts = matchAlerts();
-    conn.prepare('UPDATE run_log SET ended_at = ?, found = ?, added = ?, updated = ?, closed = ?, errors = ?, detail = ? WHERE id = ?')
-      .run(now(), found, added, updated, closed, failed, JSON.stringify(detail), runId);
-    return { skipped: false, runId, checked: due.length, added, updated, closed, failed, alerts };
+    conn.prepare('UPDATE run_log SET ended_at = ?, found = ?, added = ?, updated = ?, closed = ?, errors = ?, tokens = ?, llm_calls = ?, embeddings = ?, detail = ? WHERE id = ?')
+      .run(now(), found, added, updated, closed, failed, ai.tokens, ai.llmCalls, ai.embeddings, JSON.stringify(detail), runId);
+    return { skipped: false, runId, checked: due.length, added, updated, closed, failed, alerts, embedded: ai.embedded, reviewed: ai.reviewed, tokens: ai.tokens, aiNote: ai.note };
   } finally {
     releaseLock();
   }
