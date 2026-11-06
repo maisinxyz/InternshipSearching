@@ -88,6 +88,36 @@ describe('collectSource', () => {
   }, 60_000);
 });
 
+describe('multi-company sources', () => {
+  const entry = (id: string, company: string, title: string, where: string[], extra = {}) => ({ id, company_name: company, title, url: `https://x/${id}`, locations: where, active: true, is_visible: true, date_posted: Math.floor(Date.now() / 1000) - 86_400, ...extra });
+  const listSrc = () => src('github:vanshb03/Summer2027-Internships');
+
+  it('stores only passing postings, under their own companies', async () => {
+    db().prepare("INSERT INTO companies (slug, name) VALUES ('src-lists', 'Curated lists'), ('tenstorrent', 'Tenstorrent')").run();
+    db().prepare("INSERT INTO sources (id, company_slug, type, board) VALUES ('github:vanshb03/Summer2027-Internships', 'src-lists', 'github', 'vanshb03/Summer2027-Internships')").run();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json([
+      entry('1', 'Northwind', 'Firmware Engineer Intern', ['Burnaby, BC']),
+      entry('2', 'Initech', 'Software Engineer Intern', ['Chicago, IL']), // out of area, untiered: not stored
+      entry('3', 'Tenstorrent', 'Firmware Engineer Intern', ['Santa Clara, CA']), // tier 1: stored under the existing company
+      entry('4', 'Contoso', 'Marketing Intern', ['Burnaby, BC']), // not technical
+    ])));
+    const r = await collectSource(listSrc(), rates);
+    expect(r).toMatchObject({ found: 2, added: 2 });
+    const rows = db().prepare('SELECT company_slug, passes FROM jobs ORDER BY company_slug').all() as { company_slug: string; passes: number }[];
+    expect(rows).toEqual([{ company_slug: 'northwind', passes: 1 }, { company_slug: 'tenstorrent', passes: 1 }]);
+    expect((db().prepare("SELECT name FROM companies WHERE slug = 'northwind'").get() as { name: string }).name).toBe('Northwind');
+  }, 30_000);
+
+  it('skips a source that needs a key without counting a failure', async () => {
+    db().prepare("INSERT INTO companies (slug, name) VALUES ('src-adzuna', 'Adzuna')").run();
+    db().prepare("INSERT INTO sources (id, company_slug, type, board) VALUES ('adzuna:all', 'src-adzuna', 'adzuna', 'all')").run();
+    delete process.env.ADZUNA_APP_ID;
+    const r = await collectSource(src('adzuna:all'), rates);
+    expect(r).toMatchObject({ skipped: true });
+    expect(src('adzuna:all')).toMatchObject({ last_status: 'unconfigured', fail_count: 0 });
+  });
+});
+
 describe('scheduling helpers', () => {
   it('lets one run at a time and recovers when released', () => {
     expect(acquireLock()).toBe(true);

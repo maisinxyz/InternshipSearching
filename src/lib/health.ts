@@ -2,7 +2,7 @@
 import { criteria } from '../../config/criteria.ts';
 import { db } from './db.ts';
 
-export type SourceHealth = { id: string; name: string; type: string; status: 'ok' | 'error' | 'stale' | 'never'; lastRunAt: string | null; error: string | null; count: number | null };
+export type SourceHealth = { id: string; name: string; type: string; status: 'ok' | 'error' | 'stale' | 'never' | 'unconfigured'; lastRunAt: string | null; error: string | null; count: number | null };
 
 export function sourceHealth(at = Date.now()): SourceHealth[] {
   const rows = db().prepare(`SELECT s.id, c.name, s.type, s.interval_min, s.last_run_at, s.last_status, s.last_error, s.last_count
@@ -10,8 +10,8 @@ export function sourceHealth(at = Date.now()): SourceHealth[] {
     id: string; name: string; type: string; interval_min: number; last_run_at: string | null; last_status: string | null; last_error: string | null; last_count: number | null }[];
   return rows.map((r) => {
     const stale = r.last_run_at && at - Date.parse(r.last_run_at) > r.interval_min * criteria.schedule.staleAfterIntervals * 60_000;
-    const status = !r.last_run_at ? 'never' : r.last_status === 'error' ? 'error' : stale ? 'stale' : 'ok';
-    return { id: r.id, name: r.name, type: r.type, status, lastRunAt: r.last_run_at, error: status === 'error' ? r.last_error : null, count: r.last_count };
+    const status = !r.last_run_at ? 'never' : r.last_status === 'unconfigured' ? 'unconfigured' : r.last_status === 'error' ? 'error' : stale ? 'stale' : 'ok';
+    return { id: r.id, name: r.name, type: r.type, status, lastRunAt: r.last_run_at, error: status === 'error' || status === 'unconfigured' ? r.last_error : null, count: r.last_count };
   });
 }
 

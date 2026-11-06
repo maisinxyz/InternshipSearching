@@ -10,78 +10,16 @@ import {
 } from './taxonomy.ts';
 import { matches, parseFilters, type JobRow } from './search.ts';
 import { criteria } from '../../config/criteria.ts';
-import { fetchJson, type Conditional } from './http.ts';
+import { htmlToText } from './text.ts';
+import { adapters, LEAD_SOURCES, NotConfigured, type Listing } from './sources/index.ts';
 import { getRates } from './facts/fx.ts';
 import type { Rates } from './facts/pay.ts';
 import { contentHash, dedupeKey, normalizeUrl } from './pipeline/dedupe.ts';
 import { evaluate, roleKindOf } from './pipeline/evaluate.ts';
 import { evalColumns } from './pipeline/columns.ts';
 
-export type Listing = {
-  identity: string; title: string; url: string; text: string; locations: string[];
-  posted: string | null; employmentType?: string | null; workplace?: string | null; compensation?: string | null;
-};
-
-const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", apos: "'", nbsp: ' ', mdash: '—', ndash: '–', rsquo: '’', lsquo: '‘', ldquo: '“', rdquo: '”', hellip: '…', bull: '•', middot: '·' };
-export function htmlToText(html: string): string {
-  let s = html;
-  for (let i = 0; i < 2 && /&lt;|&gt;/.test(s); i++) s = s.replace(/&(amp|lt|gt|quot|#39|apos|nbsp);/g, (_, e) => ENTITIES[e]);
-  return s
-    .replace(/<\s*(script|style)[^>]*>[\s\S]*?<\/\s*\1>/gi, '')
-    .replace(/<li[^>]*>/gi, '\n- ')
-    .replace(/<\/(p|div|h\d|ul|ol|li|tr)>|<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&([a-z]+|#39);/g, (m, e) => ENTITIES[e] ?? m)
-    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\n\s*\n+/g, '\n\n')
-    .trim();
-}
-
-type Gh = { jobs: { id: number; title: string; absolute_url: string; content?: string; location?: { name: string }; first_published?: string; updated_at?: string }[] };
-type Lv = { id: string; text: string; hostedUrl: string; descriptionPlain?: string; additionalPlain?: string; lists?: { text: string; content: string }[]; categories?: { location?: string; allLocations?: string[]; commitment?: string }; workplaceType?: string; createdAt?: number }[];
-type Ab = { jobs: { id: string; title: string; jobUrl: string; descriptionPlain?: string; descriptionHtml?: string; location?: string; secondaryLocations?: { location: string }[]; publishedAt?: string; employmentType?: string; workplaceType?: string; isRemote?: boolean; isListed?: boolean; compensation?: { compensationTierSummary?: string } }[] };
-
-export type BoardResult = { listings: Listing[]; raw: number; etag: string | null; lastModified: string | null; notModified: boolean };
-
-export async function fetchBoard(type: SourceType, board: string, cond: Conditional = {}): Promise<BoardResult> {
-  const urls: Partial<Record<SourceType, string>> = {
-    greenhouse: `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`,
-    lever: `https://api.lever.co/v0/postings/${board}?mode=json`,
-    ashby: `https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`,
-  };
-  const url = urls[type];
-  if (!url) throw new Error(`No adapter for source type "${type}"`);
-  const res = await fetchJson(url, cond);
-  if (res.notModified) return { listings: [], raw: 0, etag: res.etag, lastModified: res.lastModified, notModified: true };
-  const meta = { etag: res.etag, lastModified: res.lastModified, notModified: false };
-  if (type === 'greenhouse') {
-    const rows = (res.data as Gh).jobs;
-    return { ...meta, raw: rows.length, listings: rows.map((j) => ({
-      identity: String(j.id), title: j.title, url: j.absolute_url, text: htmlToText(j.content ?? ''),
-      locations: j.location?.name ? [...new Set(j.location.name.split(/;\s*|\s+\|\s+/))] : [],
-      posted: j.first_published ?? null,
-    })) };
-  }
-  if (type === 'lever') {
-    const rows = res.data as Lv;
-    return { ...meta, raw: rows.length, listings: rows.map((j) => ({
-      identity: j.id, title: j.text, url: j.hostedUrl,
-      text: [j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${htmlToText(l.content)}`), j.additionalPlain].filter(Boolean).join('\n\n'),
-      locations: j.categories?.allLocations ?? (j.categories?.location ? [j.categories.location] : []),
-      posted: j.createdAt ? new Date(j.createdAt).toISOString() : null,
-      employmentType: j.categories?.commitment ?? null, workplace: j.workplaceType ?? null,
-    })) };
-  }
-  const rows = (res.data as Ab).jobs.filter((j) => j.isListed !== false);
-  return { ...meta, raw: rows.length, listings: rows.map((j) => ({
-    identity: j.id, title: j.title, url: j.jobUrl,
-    text: j.descriptionPlain ?? htmlToText(j.descriptionHtml ?? ''),
-    locations: [j.location, ...(j.secondaryLocations ?? []).map((l) => l.location)].filter((x): x is string => Boolean(x)),
-    posted: j.publishedAt ?? null, employmentType: j.employmentType ?? null,
-    workplace: j.isRemote ? 'remote' : (j.workplaceType ?? null), compensation: j.compensation?.compensationTierSummary ?? null,
-  })) };
-}
+export { htmlToText };
+export type { Listing };
 
 export function normalize(l: Listing) {
   const places: Place[] = (l.locations.length ? l.locations : ['Not specified']).map(parsePlace);
@@ -109,19 +47,32 @@ export function seedSources() {
     upCompany.run(slug, s.name, s.domain, s.industry, s.size, existsSync(`public/logos/${slug}.svg`) ? `/logos/${slug}.svg` : null);
     upSource.run(`${s.type}:${s.board}`, slug, s.type, s.board, criteria.schedule.perType[s.type] ?? criteria.schedule.defaultIntervalMin);
   }
+  // Multi-company sources hang off placeholder companies (slug src-*); the real company is set per posting.
+  const interval = (t: SourceType) => criteria.schedule.perType[t] ?? criteria.schedule.defaultIntervalMin;
+  const placeholder = (slug: string, name: string) => { conn.prepare('INSERT OR IGNORE INTO companies (slug, name) VALUES (?, ?)').run(slug, name); return slug; };
+  for (const g of criteria.sources.github) upSource.run(`github:${g.repo}`, placeholder('src-lists', 'Curated lists'), 'github', g.repo, interval('github'));
+  upSource.run('adzuna:all', placeholder('src-adzuna', 'Adzuna'), 'adzuna', 'all', interval('adzuna'));
+  upSource.run('jooble:all', placeholder('src-jooble', 'Jooble'), 'jooble', 'all', interval('jooble'));
+  for (const t of criteria.sources.workday.tenants) upSource.run(`workday:${t.key}`, placeholder(`src-workday-${t.key}`, t.name), 'workday', t.key, interval('workday'));
 }
 
 type SourceRow = { id: string; company_slug: string; type: SourceType; board: string; interval_min: number; last_run_at: string | null; etag?: string | null; last_modified?: string | null; fail_count?: number };
 
 const EVAL_COLS = ['role_kind', 'category', 'passes', 'score', 'badges', 'reasons', 'pay_cad_month', 'pay_parse', 'remote_scope'] as const;
 
-export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ found: number; added: number; updated: number; closed: number; notModified?: boolean }> {
+export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ found: number; added: number; updated: number; closed: number; notModified?: boolean; skipped?: boolean; message?: string }> {
   const conn = db();
   const at = now();
   try {
     const fx = rates ?? (await getRates()).rates;
     const company = (conn.prepare('SELECT name FROM companies WHERE slug = ?').get(src.company_slug) as { name: string }).name;
-    const board = await fetchBoard(src.type, src.board, { etag: src.etag, lastModified: src.last_modified });
+    const board = await adapters[src.type](src.board, { etag: src.etag, lastModified: src.last_modified });
+    const lead = LEAD_SOURCES.has(src.type);
+    const ensureCompany = (name: string) => {
+      const slug = slugify(name) || 'unknown';
+      conn.prepare('INSERT OR IGNORE INTO companies (slug, name) VALUES (?, ?)').run(slug, name);
+      return slug;
+    };
     if (board.notModified) {
       // Nothing changed upstream: every open job counts as seen, no misses.
       conn.prepare("UPDATE jobs SET last_seen_at = ?, miss_count = 0 WHERE source_id = ? AND closed_at IS NULL").run(at, src.id);
@@ -152,9 +103,13 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
     for (const l of listings) {
       const jobId = `${src.id}:${l.identity}`;
       if (seen.has(jobId)) continue;
-      seen.add(jobId);
       const n = normalize(l);
-      const key = dedupeKey(company, n.title, n.locations);
+      const companyName = l.company?.trim() || company;
+      const ev = evaluate({ title: n.title, company: companyName, locations: n.locations, text: n.description, employmentType: l.employmentType, posted: n.posted_at }, { rates: fx });
+      if (lead && !ev.passes) continue; // lead lists keep only what passes; a job that stops passing closes after N misses
+      seen.add(jobId);
+      const companySlug = l.company?.trim() ? ensureCompany(companyName) : src.company_slug;
+      const key = dedupeKey(companyName, n.title, n.locations);
       const urlKey = normalizeUrl(n.url);
       if (!existing.has(jobId)) {
         // Already listed by another source? Keep one record and remember this source also lists it.
@@ -165,10 +120,9 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
       const hash = contentHash(n.title, n.locations, n.description);
       const changed = existing.has(jobId) && existing.get(jobId) !== null && existing.get(jobId) !== hash;
       if (changed) updated++;
-      const ev = evaluate({ title: n.title, company, locations: n.locations, text: n.description, employmentType: l.employmentType, posted: n.posted_at }, { rates: fx });
       const cols = evalColumns(ev);
       const employmentType = ev.roleKind === 'new_grad' ? 'New Grad' : n.employment_type;
-      upsert.run(jobId, src.id, src.company_slug, n.title, n.url, JSON.stringify(n.locations), JSON.stringify(n.places), n.country, n.city,
+      upsert.run(jobId, src.id, companySlug, n.title, n.url, JSON.stringify(n.locations), JSON.stringify(n.places), n.country, n.city,
         n.remote, n.work_mode, employmentType, n.term, n.pay, n.pay_text, n.deadline, n.posted_at, at, at, n.description, n.summary,
         JSON.stringify(n.skills), JSON.stringify(n.majors), JSON.stringify(n.qualifications), key, hash, changed ? at : null,
         ...EVAL_COLS.map((c) => cols[c]));
@@ -195,6 +149,11 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
     return { found: seen.size, added, updated, closed };
   } catch (e) {
     if (conn.isTransaction) conn.exec('ROLLBACK');
+    if (e instanceof NotConfigured) {
+      // Needs a key or opt-in: not a failure, so no backoff and no error count.
+      conn.prepare("UPDATE sources SET last_run_at = ?, last_status = 'unconfigured', last_error = ? WHERE id = ?").run(at, e.message, src.id);
+      return { found: 0, added: 0, updated: 0, closed: 0, skipped: true, message: e.message };
+    }
     conn.prepare("UPDATE sources SET last_run_at = ?, last_status = 'error', last_error = ?, fail_count = fail_count + 1 WHERE id = ?").run(at, String((e as Error).message).slice(0, 500), src.id);
     throw e;
   }
@@ -269,13 +228,14 @@ export async function collectDue(force = false, log: (m: string) => void = () =>
     const due = all.filter((s) => force || !s.last_run_at || Date.now() - Date.parse(s.last_run_at) >= effectiveIntervalMin(s) * 60_000);
     const { rates } = await getRates();
     let added = 0, updated = 0, closed = 0, found = 0, failed = 0;
-    const detail: { id: string; found?: number; added?: number; updated?: number; closed?: number; notModified?: boolean; error?: string }[] = [];
+    const detail: { id: string; skipped?: boolean; found?: number; added?: number; updated?: number; closed?: number; notModified?: boolean; error?: string }[] = [];
     // Modest concurrency; per-host spacing in http.ts keeps each ATS polite.
     const queue = [...due];
     await Promise.all(Array.from({ length: 6 }, async () => {
       for (let s = queue.shift(); s; s = queue.shift()) {
         try {
           const r = await collectSource(s, rates);
+          if (r.skipped) { detail.push({ id: s.id, skipped: true }); log(`${s.id}: skipped (${r.message})`); continue; }
           added += r.added; updated += r.updated; closed += r.closed; found += r.found;
           detail.push({ id: s.id, ...r });
           log(r.notModified ? `${s.id}: unchanged` : `${s.id}: ${r.found} postings (${r.added} new, ${r.updated} updated, ${r.closed} closed)`);

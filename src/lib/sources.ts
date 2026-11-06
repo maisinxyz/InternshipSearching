@@ -3,7 +3,7 @@
 import companies from '../../config/companies.json' with { type: 'json' };
 
 
-export type SourceType = 'greenhouse' | 'lever' | 'ashby' | 'workable' | 'smartrecruiters' | 'github' | 'adzuna' | 'jooble';
+export type SourceType = 'greenhouse' | 'lever' | 'ashby' | 'workable' | 'smartrecruiters' | 'workday' | 'github' | 'adzuna' | 'jooble';
 export type CompanySize = 'Startup (1–200)' | 'Mid-size (201–1,000)' | 'Large (1,001–10,000)' | 'Enterprise (10,000+)';
 export const COMPANY_SIZES: CompanySize[] = ['Startup (1–200)', 'Mid-size (201–1,000)', 'Large (1,001–10,000)', 'Enterprise (10,000+)'];
 

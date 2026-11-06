@@ -638,5 +638,13 @@
     "domain": "shield.ai",
     "industry": "Defense",
     "size": "Large (1,001–10,000)"
+  },
+  {
+    "type": "workable",
+    "board": "semios",
+    "name": "Semios",
+    "domain": "semios.com",
+    "industry": "Agriculture Technology",
+    "size": "Startup (1–200)"
   }
 ]

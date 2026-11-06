@@ -149,10 +149,36 @@ export const criteria = {
     ],
   },
 
+  // ---- Multi-company sources (lead lists and aggregators). Employer career boards live in companies.json. ----
+  sources: {
+    // Curated GitHub lists with a structured .github/scripts/listings.json. Only company, title, location, date and link are used.
+    // SimplifyJobs repos declare no license; vanshb03's is MIT. We read them for personal use and never republish their data.
+    github: [
+      { repo: 'SimplifyJobs/Summer2027-Internships', branch: 'dev', enabled: true },
+      { repo: 'SimplifyJobs/New-Grad-Positions', branch: 'dev', enabled: true },
+      { repo: 'vanshb03/Summer2027-Internships', branch: 'main', enabled: true },
+    ],
+    // Official aggregator APIs; each needs a free key in .env.local (ADZUNA_APP_ID + ADZUNA_APP_KEY, JOOBLE_API_KEY) and is skipped without one.
+    adzuna: {
+      country: 'ca',
+      maxDaysOld: 30,
+      pages: 2,
+      queries: [{ what: 'intern software engineer', where: 'Vancouver' }, { what: 'co-op engineer', where: 'British Columbia' }, { what: 'firmware embedded intern', where: 'Canada' }, { what: 'robotics intern', where: 'Canada' }],
+    },
+    jooble: { queries: [{ keywords: 'intern engineer', location: 'Vancouver, BC' }, { keywords: 'co-op engineer', location: 'British Columbia' }, { keywords: 'embedded firmware intern', location: 'Canada' }] },
+    // Workday career sites call undocumented per-company JSON endpoints. That is a gray area under their terms, so it is off by default.
+    workday: {
+      enabled: false,
+      maxPages: 5,
+      searches: ['intern', 'co-op', 'new grad'],
+      tenants: [{ key: 'nvidia', name: 'NVIDIA', host: 'nvidia.wd5.myworkdayjobs.com', tenant: 'nvidia', site: 'NVIDIAExternalCareerSite' }],
+    },
+  },
+
   // ---- Refresh and scheduling ---------------------------------------------------
   schedule: {
     defaultIntervalMin: 360, // 6 hours
-    perType: { greenhouse: 60, lever: 60, ashby: 60, workable: 60, smartrecruiters: 60, github: 180, adzuna: 720, jooble: 720 } as Record<string, number>,
+    perType: { greenhouse: 60, lever: 60, ashby: 60, workable: 60, smartrecruiters: 60, workday: 120, github: 180, adzuna: 720, jooble: 720 } as Record<string, number>,
     staleAfterIntervals: 3, // a source is "stale" when not refreshed within this many intervals
     closeAfterMisses: 3, // consecutive successful runs a posting must be absent before it's closed
     staleJobDays: 90, // postings older than this (by posted date) are dropped from My Criteria
