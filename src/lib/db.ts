@@ -61,6 +61,43 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 `;
 
+// Columns/tables added after the first release. Applied idempotently on every open.
+const ADDED_COLUMNS: Record<string, string[]> = {
+  jobs: [
+    'role_kind TEXT', 'category TEXT', 'dedupe_key TEXT', 'content_hash TEXT', 'updated_at TEXT', "status TEXT NOT NULL DEFAULT 'open'",
+    'miss_count INTEGER NOT NULL DEFAULT 0', 'passes INTEGER', 'score REAL', "badges TEXT NOT NULL DEFAULT '[]'", "reasons TEXT NOT NULL DEFAULT '{}'",
+    'pay_cad_month REAL', 'pay_parse TEXT', 'remote_scope TEXT', 'review TEXT',
+  ],
+  sources: ['etag TEXT', 'last_modified TEXT', 'fail_count INTEGER NOT NULL DEFAULT 0'],
+};
+const EXTRA_SCHEMA = `
+CREATE INDEX IF NOT EXISTS jobs_dedupe ON jobs(dedupe_key);
+CREATE TABLE IF NOT EXISTS job_sources (
+  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE, source_id TEXT NOT NULL, url TEXT NOT NULL, last_seen_at TEXT NOT NULL,
+  PRIMARY KEY (job_id, source_id)
+);
+CREATE TABLE IF NOT EXISTS hidden_jobs (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL, PRIMARY KEY (user_id, job_id)
+);
+CREATE TABLE IF NOT EXISTS run_log (
+  id TEXT PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT, trigger TEXT NOT NULL, found INTEGER NOT NULL DEFAULT 0,
+  added INTEGER NOT NULL DEFAULT 0, updated INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0, errors INTEGER NOT NULL DEFAULT 0,
+  tokens INTEGER NOT NULL DEFAULT 0, llm_calls INTEGER NOT NULL DEFAULT 0, embeddings INTEGER NOT NULL DEFAULT 0, detail TEXT NOT NULL DEFAULT '[]'
+);
+CREATE TABLE IF NOT EXISTS embedding_cache (hash TEXT NOT NULL, model TEXT NOT NULL, vector TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (hash, model));
+CREATE TABLE IF NOT EXISTS llm_cache (hash TEXT NOT NULL, model TEXT NOT NULL, result TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (hash, model));
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL);
+`;
+
+function migrate(conn: DatabaseSync) {
+  for (const [table, cols] of Object.entries(ADDED_COLUMNS)) {
+    const have = new Set((conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+    for (const col of cols) if (!have.has(col.split(' ')[0])) conn.exec(`ALTER TABLE ${table} ADD COLUMN ${col}`);
+  }
+  conn.exec(EXTRA_SCHEMA);
+}
+
 const globalDb = globalThis as unknown as { __ieDb?: DatabaseSync };
 
 export function db(path = process.env.DATABASE_PATH || '.data/intern-external.sqlite'): DatabaseSync {
@@ -69,6 +106,7 @@ export function db(path = process.env.DATABASE_PATH || '.data/intern-external.sq
   const conn = new DatabaseSync(path);
   conn.exec('PRAGMA busy_timeout = 5000;');
   conn.exec(SCHEMA);
+  migrate(conn);
   // node:sqlite rows have a null prototype, which React refuses to pass to Client Components; return plain objects.
   const prepare = conn.prepare.bind(conn);
   conn.prepare = (sql: string) => {
