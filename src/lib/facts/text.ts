@@ -17,7 +17,7 @@ function detect(text: string, rules: ReturnType<typeof build>): Support {
   let negated: string | null = null;
   for (const m of text.matchAll(rules.strong)) {
     const at = m.index ?? 0;
-    const window = text.slice(Math.max(0, at - 90), at + m[0].length + 90);
+    const window = text.slice(Math.max(0, at - 200), at + m[0].length + 200);
     if (rules.negative.test(window)) { negated ??= window; continue; }
     return { value: 'yes', excerpt: window.replace(/\s+/g, ' ').trim() };
   }

@@ -35,6 +35,8 @@ describe('location', () => {
     expect(loc(['Toronto'], 'This role is fully remote within Canada.').remote).toBe('open');
     expect(loc(['Seattle, WA'], 'You will build distributed systems.').remote).toBeNull();
     expect(loc(['Remote'], 'Candidates must be located in the United States.').remote).toBe('restricted');
+    expect(loc(['New York, NY'], 'We support remote work and are remote-first in spirit. Anywhere in North America.').remote).toBeNull();
+    expect(loc(['Flexible - Any Site'], 'This role is fully remote within Canada.').remote).toBe('open');
   });
 });
 
@@ -49,6 +51,14 @@ describe('relocation and visa', () => {
     expect(visaSupport('Open to TN visa holders.').value).toBe('yes');
     expect(visaSupport('Must be legally authorized to work in the US.').value).toBe('no');
     expect(visaSupport('Free snacks').value).toBe('none');
+  });
+  it('does not read denials or ordinary words as support', () => {
+    expect(relocationSupport('This position does not offer housing or relocation assistance.').value).toBe('no');
+    expect(relocationSupport('We cannot provide relocation support at this time.').value).toBe('no');
+    expect(visaSupport('You can cancel any time. Opt-Out by replying STOP. Many opt-in events.').value).toBe('none');
+    expect(visaSupport('Please note that visa sponsorship is not available for this role.').value).toBe('no');
+    expect(visaSupport('We may not be able to employ candidates who have U.S. work authorization related to certain U.S. visa categories, or support future H-1B sponsorship.').value).toBe('no');
+    expect(visaSupport('Students on CPT or STEM OPT are welcome to apply.').value).toBe('yes');
   });
   it('keeps the matched sentence for auditing', () => {
     expect(relocationSupport('Perks: relocation assistance up to $5,000.').excerpt).toContain('relocation assistance');

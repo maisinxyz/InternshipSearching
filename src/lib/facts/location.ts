@@ -11,6 +11,7 @@ const ambiguous = new Set(home.ambiguousPlaces.map((p) => p.toLowerCase()));
 const bcRe = /\b(BC|B\.C\.)\b|british columbia|canada/i;
 const markerRe = new RegExp(remote.markers.join('|'), 'i');
 const textRemoteRe = new RegExp(remote.textPatterns.join('|'), 'i');
+const strictRemoteRe = new RegExp(remote.strictTextPatterns.join('|'), 'i');
 const openRe = new RegExp(remote.openMarkers.join('|'), 'i');
 const restrictedRe = new RegExp(remote.restrictedMarkers.join('|'), 'i');
 const US_STATES = 'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' ');
@@ -54,9 +55,12 @@ export function locationFacts(input: { locations: string[]; title: string; text:
   let best: { scope: RemoteScope; note: string } | null = null;
   const consider = (scope: RemoteScope, note: string) => { if (!best || RANK[scope] > RANK[best.scope]) best = { scope, note }; };
   for (const unit of units) if (markerRe.test(unit)) consider(classifyRemote(unit), unit.trim());
+  // The description only decides when the location fields name no real place ("Flexible", "Anywhere"); company boilerplate about
+  // remote work must not override a concrete city.
+  const concrete = input.locations.some((l) => { const p = parsePlace(l); return Boolean(p.city || p.country); });
   if (!best) {
     const head = input.text.slice(0, 4000);
-    const m = head.match(textRemoteRe);
+    const m = head.match(concrete ? strictRemoteRe : textRemoteRe);
     if (m) {
       const window = head.slice(Math.max(0, (m.index ?? 0) - 120), (m.index ?? 0) + 160);
       consider(classifyRemote(window), window.replace(/\s+/g, ' ').trim());

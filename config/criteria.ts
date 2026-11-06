@@ -7,7 +7,7 @@ export const criteria = {
   roles: {
     // A posting must match one of these in its title (or employment-type field).
     types: {
-      internship: ['\\bintern(ship)?s?\\b', '\\bplacement\\b', '\\bapprentice'],
+      internship: ['\\bintern(ship)?s?\\b', '\\bplacement\\b', '\\bapprentice', '\\bstudent\\b'],
       coop: ['\\bco-?op\\b'],
       newGrad: [
         '\\bnew[- ]grad', '\\bnew graduate', '\\bgraduate (engineer|developer|software|program|scheme|hire)', '\\bentry[- ]level',
@@ -48,7 +48,9 @@ export const criteria = {
     remote: {
       // Looked for in location fields and the title.
       markers: ['\\bremote\\b', 'work from home', '\\bWFH\\b', '\\bdistributed\\b', 'work from anywhere', 'telecommute'],
-      // Looked for in the description (stricter, to avoid "distributed systems" and "remote-friendly" company boilerplate).
+      // Role-specific statements: trusted even when the location field names a city.
+      strictTextPatterns: ['this (role|position|internship|co-?op) (is|can be) (done )?(fully )?remote', '(fully|100%|entirely) remote (role|position|internship|co-?op)'],
+      // Looked for in the description only when the location field names no real place (avoids "distributed systems" and boilerplate).
       textPatterns: ['\\b(fully|100%|entirely) remote\\b', 'remote[- ](first|position|role|opportunity|internship|work)\\b', 'this (role|position|internship) (is|can be) (done )?(fully )?remote', 'work(ing)? remotely', 'work from home'],
       openMarkers: ['\\bcanada\\b', 'worldwide', 'anywhere', '\\bglobal(ly)?\\b', 'north america'],
       restrictedMarkers: [
@@ -65,17 +67,21 @@ export const criteria = {
         'housing (stipend|allowance|assistance|provided|support)', 'accommodation (provided|stipend|allowance)',
         '(travel|flight|airfare) (reimbursement|stipend|allowance|covered|provided|support)', 'we (will )?(cover|pay for|reimburse) (your )?(travel|flights?|relocation|housing)',
       ],
-      negative: ['no relocation', 'relocation (is )?not (provided|offered|available)', 'unable to (offer|provide) relocation', 'without relocation'],
+      negative: [
+        'no relocation', 'relocation (is )?not (provided|offered|available)', 'unable to (offer|provide) relocation', 'without relocation',
+        '\\b(does not|do not|doesn\'t|don\'t|will not|won\'t|cannot|not)\\s+(offer|provide|include|cover|support)\\b[^.]{0,60}(relocation|housing)', '\\bno\\b[^.]{0,30}(relocation|housing)',
+      ],
     },
     visa: {
       weak: ['\\bvisas?\\b', 'sponsor', 'work permit'],
       patterns: [
         'visa sponsorship', 'sponsor(s|ing)? (a )?(work )?visas?', 'work (permit|visa) (support|assistance|sponsorship)', 'immigration (support|assistance|sponsorship)',
-        '\\bTN\\b visa', '\\bH-?1B\\b', '\\bJ-?1\\b', '\\bF-?1\\b.{0,20}\\b(CPT|OPT)\\b', '\\bOPT\\b', 'international (students|candidates) (are )?(welcome|encouraged|eligible)',
+        '\\bTN\\b visa', '\\bH-?1B (sponsorship|visas?|transfers?)', '\\bJ-?1 (visa|sponsor)', '\\bCPT\\b', 'STEM OPT', '\\bOPT\\s*(/|and|or)\\s*CPT\\b', 'international (students|candidates) (are )?(welcome|encouraged|eligible)',
         'will (provide|offer) (visa|work permit)',
       ],
       negative: [
-        '(no|not|unable to|cannot|can\\s?not|can\'t|without|won\'t|will not|do not|does not|doesn\'t) (\\w+ ){0,4}(offer |provide )?(visa )?(sponsorship|sponsor)',
+        '(no|not|unable to|cannot|can\\s?not|can\'t|without|won\'t|will not|do not|does not|doesn\'t|not able to)\\s.{0,120}(sponsorship|sponsor|visa)',
+        '(sponsorship|visas?)\\b[^.]{0,40}\\b(not|n\'t) (available|offered|provided|supported|possible)',
         'must (already )?(be )?(legally )?(authori[sz]ed|eligible) to work',
       ],
     },

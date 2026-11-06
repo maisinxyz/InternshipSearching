@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "collect": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts",
-    "worker": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts --watch"
+    "worker": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts --watch",
+    "reevaluate": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/reevaluate.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
