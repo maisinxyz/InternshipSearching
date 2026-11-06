@@ -71,6 +71,20 @@ export async function markNotificationsRead() {
   revalidatePath('/', 'layout');
 }
 
+// ---- Refresh ----------------------------------------------------------------
+export async function refreshNow(): Promise<{ message?: string; error?: string }> {
+  await requireUser('/internships');
+  try {
+    const { collectDue } = await import('./collect');
+    const r = await collectDue(true, () => {}, 'manual');
+    revalidatePath('/', 'layout');
+    if (r.skipped) return { error: 'A refresh is already running. Try again in a minute.' };
+    return { message: `Checked ${r.checked} sources: ${r.added} new, ${r.updated} updated, ${r.closed} closed${r.failed ? `, ${r.failed} failed` : ''}.` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 // ---- Job tracker ------------------------------------------------------------
 export async function trackJob(jobId: string) {
   const user = await requireUser(`/internships/${encodeURIComponent(jobId)}`);

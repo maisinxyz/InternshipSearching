@@ -9,6 +9,8 @@ import {
   summaryOf, termOf, workModeOf, type Place,
 } from './taxonomy.ts';
 import { matches, parseFilters, type JobRow } from './search.ts';
+import { criteria } from '../../config/criteria.ts';
+import { fetchJson, type Conditional } from './http.ts';
 import { getRates } from './facts/fx.ts';
 import type { Rates } from './facts/pay.ts';
 import { contentHash, dedupeKey, normalizeUrl } from './pipeline/dedupe.ts';
@@ -36,43 +38,49 @@ export function htmlToText(html: string): string {
     .trim();
 }
 
-async function getJson(url: string): Promise<unknown> {
-  const res = await fetch(url, { headers: { 'user-agent': 'InternExternal/0.1 (+job board aggregator)' }, signal: AbortSignal.timeout(30_000) });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
 type Gh = { jobs: { id: number; title: string; absolute_url: string; content?: string; location?: { name: string }; first_published?: string; updated_at?: string }[] };
 type Lv = { id: string; text: string; hostedUrl: string; descriptionPlain?: string; additionalPlain?: string; lists?: { text: string; content: string }[]; categories?: { location?: string; allLocations?: string[]; commitment?: string }; workplaceType?: string; createdAt?: number }[];
 type Ab = { jobs: { id: string; title: string; jobUrl: string; descriptionPlain?: string; descriptionHtml?: string; location?: string; secondaryLocations?: { location: string }[]; publishedAt?: string; employmentType?: string; workplaceType?: string; isRemote?: boolean; isListed?: boolean; compensation?: { compensationTierSummary?: string } }[] };
 
-export async function fetchBoard(type: SourceType, board: string): Promise<Listing[]> {
+export type BoardResult = { listings: Listing[]; raw: number; etag: string | null; lastModified: string | null; notModified: boolean };
+
+export async function fetchBoard(type: SourceType, board: string, cond: Conditional = {}): Promise<BoardResult> {
+  const urls: Partial<Record<SourceType, string>> = {
+    greenhouse: `https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`,
+    lever: `https://api.lever.co/v0/postings/${board}?mode=json`,
+    ashby: `https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`,
+  };
+  const url = urls[type];
+  if (!url) throw new Error(`No adapter for source type "${type}"`);
+  const res = await fetchJson(url, cond);
+  if (res.notModified) return { listings: [], raw: 0, etag: res.etag, lastModified: res.lastModified, notModified: true };
+  const meta = { etag: res.etag, lastModified: res.lastModified, notModified: false };
   if (type === 'greenhouse') {
-    const data = (await getJson(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`)) as Gh;
-    return data.jobs.map((j) => ({
+    const rows = (res.data as Gh).jobs;
+    return { ...meta, raw: rows.length, listings: rows.map((j) => ({
       identity: String(j.id), title: j.title, url: j.absolute_url, text: htmlToText(j.content ?? ''),
       locations: j.location?.name ? [...new Set(j.location.name.split(/;\s*|\s+\|\s+/))] : [],
       posted: j.first_published ?? null,
-    }));
+    })) };
   }
   if (type === 'lever') {
-    const data = (await getJson(`https://api.lever.co/v0/postings/${board}?mode=json`)) as Lv;
-    return data.map((j) => ({
+    const rows = res.data as Lv;
+    return { ...meta, raw: rows.length, listings: rows.map((j) => ({
       identity: j.id, title: j.text, url: j.hostedUrl,
       text: [j.descriptionPlain, ...(j.lists ?? []).map((l) => `${l.text}\n${htmlToText(l.content)}`), j.additionalPlain].filter(Boolean).join('\n\n'),
       locations: j.categories?.allLocations ?? (j.categories?.location ? [j.categories.location] : []),
       posted: j.createdAt ? new Date(j.createdAt).toISOString() : null,
       employmentType: j.categories?.commitment ?? null, workplace: j.workplaceType ?? null,
-    }));
+    })) };
   }
-  const data = (await getJson(`https://api.ashbyhq.com/posting-api/job-board/${board}?includeCompensation=true`)) as Ab;
-  return data.jobs.filter((j) => j.isListed !== false).map((j) => ({
+  const rows = (res.data as Ab).jobs.filter((j) => j.isListed !== false);
+  return { ...meta, raw: rows.length, listings: rows.map((j) => ({
     identity: j.id, title: j.title, url: j.jobUrl,
     text: j.descriptionPlain ?? htmlToText(j.descriptionHtml ?? ''),
     locations: [j.location, ...(j.secondaryLocations ?? []).map((l) => l.location)].filter((x): x is string => Boolean(x)),
     posted: j.publishedAt ?? null, employmentType: j.employmentType ?? null,
     workplace: j.isRemote ? 'remote' : (j.workplaceType ?? null), compensation: j.compensation?.compensationTierSummary ?? null,
-  }));
+  })) };
 }
 
 export function normalize(l: Listing) {
@@ -93,25 +101,34 @@ export function seedSources() {
   const conn = db();
   const upCompany = conn.prepare(`INSERT INTO companies (slug, name, domain, industry, size, logo) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(slug) DO UPDATE SET name = excluded.name, domain = excluded.domain, industry = excluded.industry, size = excluded.size, logo = excluded.logo`);
-  const upSource = conn.prepare(`INSERT INTO sources (id, company_slug, type, board) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`);
+  // Intervals come from config on every seed so edits to criteria.ts take effect.
+  const upSource = conn.prepare(`INSERT INTO sources (id, company_slug, type, board, interval_min) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET interval_min = excluded.interval_min`);
   for (const s of SOURCE_SEEDS) {
     const slug = slugify(s.name);
     upCompany.run(slug, s.name, s.domain, s.industry, s.size, existsSync(`public/logos/${slug}.svg`) ? `/logos/${slug}.svg` : null);
-    upSource.run(`${s.type}:${s.board}`, slug, s.type, s.board);
+    upSource.run(`${s.type}:${s.board}`, slug, s.type, s.board, criteria.schedule.perType[s.type] ?? criteria.schedule.defaultIntervalMin);
   }
 }
 
-type SourceRow = { id: string; company_slug: string; type: SourceType; board: string; interval_min: number; last_run_at: string | null };
+type SourceRow = { id: string; company_slug: string; type: SourceType; board: string; interval_min: number; last_run_at: string | null; etag?: string | null; last_modified?: string | null; fail_count?: number };
 
 const EVAL_COLS = ['role_kind', 'category', 'passes', 'score', 'badges', 'reasons', 'pay_cad_month', 'pay_parse', 'remote_scope'] as const;
 
-export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ found: number; added: number; updated: number; closed: number }> {
+export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ found: number; added: number; updated: number; closed: number; notModified?: boolean }> {
   const conn = db();
   const at = now();
   try {
     const fx = rates ?? (await getRates()).rates;
     const company = (conn.prepare('SELECT name FROM companies WHERE slug = ?').get(src.company_slug) as { name: string }).name;
-    const listings = (await fetchBoard(src.type, src.board)).filter((l) => roleKindOf(l.title, l.employmentType));
+    const board = await fetchBoard(src.type, src.board, { etag: src.etag, lastModified: src.last_modified });
+    if (board.notModified) {
+      // Nothing changed upstream: every open job counts as seen, no misses.
+      conn.prepare("UPDATE jobs SET last_seen_at = ?, miss_count = 0 WHERE source_id = ? AND closed_at IS NULL").run(at, src.id);
+      conn.prepare("UPDATE sources SET last_run_at = ?, last_status = 'ok', last_error = NULL, fail_count = 0 WHERE id = ?").run(at, src.id);
+      return { found: 0, added: 0, updated: 0, closed: 0, notModified: true };
+    }
+    const listings = board.listings.filter((l) => roleKindOf(l.title, l.employmentType));
     const existing = new Map((conn.prepare('SELECT id, content_hash FROM jobs WHERE source_id = ?').all(src.id) as { id: string; content_hash: string | null }[]).map((r) => [r.id, r.content_hash]));
     const aliases = new Set((conn.prepare('SELECT s.job_id FROM job_sources s JOIN jobs j ON j.id = s.job_id WHERE s.source_id = ? AND j.source_id != ?').all(src.id, src.id) as { job_id: string }[]).map((r) => r.job_id));
     const upsert = conn.prepare(`INSERT INTO jobs (id, source_id, company_slug, title, url, locations, places, country, city, remote, work_mode,
@@ -157,22 +174,28 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
         ...EVAL_COLS.map((c) => cols[c]));
       addRef.run(jobId, src.id, urlKey, at);
     }
-    // A posting is closed only when no source lists it any more.
+    // A posting closes only after no source has listed it for `closeAfterMisses` successful runs in a row.
+    // An empty board for a source that had jobs is treated as a glitch, not mass closure.
+    if (board.raw === 0 && existing.size >= 3) throw new Error('Board returned no postings; keeping existing jobs');
     const dropRef = conn.prepare('DELETE FROM job_sources WHERE job_id = ? AND source_id = ?');
     const stillListed = conn.prepare('SELECT 1 FROM job_sources WHERE job_id = ? LIMIT 1');
-    const close = conn.prepare("UPDATE jobs SET closed_at = ?, status = 'closed' WHERE id = ? AND closed_at IS NULL");
+    const miss = conn.prepare("UPDATE jobs SET miss_count = miss_count + 1 WHERE id = ? AND closed_at IS NULL");
+    const close = conn.prepare("UPDATE jobs SET closed_at = ?, status = 'closed' WHERE id = ? AND closed_at IS NULL AND miss_count >= ?");
     let closed = 0;
     for (const old of [...existing.keys(), ...aliases]) {
       if (seen.has(old) || seenAliases.has(old)) continue;
       dropRef.run(old, src.id);
-      if (!stillListed.get(old)) closed += Number(close.run(at, old).changes);
+      if (stillListed.get(old)) continue;
+      miss.run(old);
+      closed += Number(close.run(at, old, criteria.schedule.closeAfterMisses).changes);
     }
-    conn.prepare("UPDATE sources SET last_run_at = ?, last_status = 'ok', last_error = NULL, last_count = ? WHERE id = ?").run(at, seen.size, src.id);
+    conn.prepare("UPDATE sources SET last_run_at = ?, last_status = 'ok', last_error = NULL, last_count = ?, etag = ?, last_modified = ?, fail_count = 0 WHERE id = ?")
+      .run(at, seen.size, board.etag, board.lastModified, src.id);
     conn.exec('COMMIT');
     return { found: seen.size, added, updated, closed };
   } catch (e) {
     if (conn.isTransaction) conn.exec('ROLLBACK');
-    conn.prepare("UPDATE sources SET last_run_at = ?, last_status = 'error', last_error = ? WHERE id = ?").run(at, String((e as Error).message).slice(0, 500), src.id);
+    conn.prepare("UPDATE sources SET last_run_at = ?, last_status = 'error', last_error = ?, fail_count = fail_count + 1 WHERE id = ?").run(at, String((e as Error).message).slice(0, 500), src.id);
     throw e;
   }
 }
@@ -217,28 +240,57 @@ export function matchAlerts(): number {
   return created;
 }
 
+export type RunTrigger = 'worker' | 'cli' | 'manual';
+const LOCK_KEY = 'run_lock', LOCK_TTL_MS = 15 * 60_000;
+
+/** Atomic: only one run at a time across the worker, the CLI and "Refresh now". A crashed run's lock expires. */
+export function acquireLock(): boolean {
+  const at = now();
+  const stale = new Date(Date.now() - LOCK_TTL_MS).toISOString();
+  return Number(db().prepare(`INSERT INTO kv (key, value, updated_at) VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at WHERE kv.updated_at < ?`).run(LOCK_KEY, at, at, stale).changes) === 1;
+}
+export const releaseLock = () => { db().prepare('DELETE FROM kv WHERE key = ?').run(LOCK_KEY); };
+
+/** A failing source waits 2x, 4x, 8x, 16x its interval before the next try. */
+export const effectiveIntervalMin = (s: Pick<SourceRow, 'interval_min' | 'fail_count'>) => s.interval_min * 2 ** Math.min(s.fail_count ?? 0, 4);
+
+export type RunSummary = { skipped: boolean; runId: string | null; checked: number; added: number; updated: number; closed: number; failed: number; alerts: number };
+
 /** Collect every source whose interval has elapsed (or all, with force). */
-export async function collectDue(force = false, log: (m: string) => void = () => {}) {
+export async function collectDue(force = false, log: (m: string) => void = () => {}, trigger: RunTrigger = 'cli'): Promise<RunSummary> {
   seedSources();
+  if (!acquireLock()) { log('another run is in progress; skipping'); return { skipped: true, runId: null, checked: 0, added: 0, updated: 0, closed: 0, failed: 0, alerts: 0 }; }
   const conn = db();
-  const all = conn.prepare('SELECT * FROM sources WHERE enabled = 1').all() as SourceRow[];
-  const due = all.filter((s) => force || !s.last_run_at || Date.now() - Date.parse(s.last_run_at) >= s.interval_min * 60_000);
-  const { rates } = await getRates();
-  let added = 0, failed = 0;
-  // Small concurrency so we stay polite to each ATS.
-  const queue = [...due];
-  await Promise.all(Array.from({ length: 6 }, async () => {
-    for (let s = queue.shift(); s; s = queue.shift()) {
-      try {
-        const r = await collectSource(s, rates);
-        added += r.added;
-        log(`${s.id}: ${r.found} internships (${r.added} new)`);
-      } catch (e) {
-        failed++;
-        log(`${s.id}: failed: ${(e as Error).message}`);
+  const runId = id();
+  conn.prepare('INSERT INTO run_log (id, started_at, trigger) VALUES (?, ?, ?)').run(runId, now(), trigger);
+  try {
+    const all = conn.prepare('SELECT * FROM sources WHERE enabled = 1').all() as SourceRow[];
+    const due = all.filter((s) => force || !s.last_run_at || Date.now() - Date.parse(s.last_run_at) >= effectiveIntervalMin(s) * 60_000);
+    const { rates } = await getRates();
+    let added = 0, updated = 0, closed = 0, found = 0, failed = 0;
+    const detail: { id: string; found?: number; added?: number; updated?: number; closed?: number; notModified?: boolean; error?: string }[] = [];
+    // Modest concurrency; per-host spacing in http.ts keeps each ATS polite.
+    const queue = [...due];
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      for (let s = queue.shift(); s; s = queue.shift()) {
+        try {
+          const r = await collectSource(s, rates);
+          added += r.added; updated += r.updated; closed += r.closed; found += r.found;
+          detail.push({ id: s.id, ...r });
+          log(r.notModified ? `${s.id}: unchanged` : `${s.id}: ${r.found} postings (${r.added} new, ${r.updated} updated, ${r.closed} closed)`);
+        } catch (e) {
+          failed++;
+          detail.push({ id: s.id, error: (e as Error).message });
+          log(`${s.id}: failed: ${(e as Error).message}`);
+        }
       }
-    }
-  }));
-  const alerts = matchAlerts();
-  return { checked: due.length, added, failed, alerts };
+    }));
+    const alerts = matchAlerts();
+    conn.prepare('UPDATE run_log SET ended_at = ?, found = ?, added = ?, updated = ?, closed = ?, errors = ?, detail = ? WHERE id = ?')
+      .run(now(), found, added, updated, closed, failed, JSON.stringify(detail), runId);
+    return { skipped: false, runId, checked: due.length, added, updated, closed, failed, alerts };
+  } finally {
+    releaseLock();
+  }
 }
