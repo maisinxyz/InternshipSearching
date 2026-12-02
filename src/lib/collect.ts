@@ -3,7 +3,7 @@
 // Imported by the Next app and by scripts/collect.ts (plain Node), so: relative imports only.
 import { existsSync } from 'node:fs';
 import { db, id, now } from './db.ts';
-import { SOURCE_SEEDS, type SourceType } from './sources.ts';
+import { BIG_TECH_SEEDS, SOURCE_SEEDS, type SourceType } from './sources.ts';
 import {
   deadlineOf, employmentTypeOf, majorsOf, parsePlace, payOf, qualificationsOf, skillsOf, slugify,
   summaryOf, termOf, workModeOf, type Place,
@@ -11,6 +11,7 @@ import {
 import { matches, parseFilters, type JobRow } from './search.ts';
 import { criteria } from '../../config/criteria.ts';
 import { htmlToText } from './text.ts';
+import { discordChannels } from './sources/discord.ts';
 import { adapters, LEAD_SOURCES, NotConfigured, type Listing } from './sources/index.ts';
 import { getRates } from './facts/fx.ts';
 import type { Rates } from './facts/pay.ts';
@@ -42,8 +43,8 @@ export function seedSources() {
     ON CONFLICT(slug) DO UPDATE SET name = excluded.name, domain = excluded.domain, industry = excluded.industry, size = excluded.size, logo = excluded.logo`);
   // Intervals come from config on every seed so edits to criteria.ts take effect.
   const upSource = conn.prepare(`INSERT INTO sources (id, company_slug, type, board, interval_min) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET interval_min = excluded.interval_min`);
-  for (const s of SOURCE_SEEDS) {
+    ON CONFLICT(id) DO UPDATE SET interval_min = excluded.interval_min, company_slug = excluded.company_slug`);
+  for (const s of [...SOURCE_SEEDS, ...BIG_TECH_SEEDS]) {
     const slug = slugify(s.name);
     upCompany.run(slug, s.name, s.domain, s.industry, s.size, existsSync(`public/logos/${slug}.svg`) ? `/logos/${slug}.svg` : null);
     upSource.run(`${s.type}:${s.board}`, slug, s.type, s.board, criteria.schedule.perType[s.type] ?? criteria.schedule.defaultIntervalMin);
@@ -54,10 +55,12 @@ export function seedSources() {
   for (const g of criteria.sources.github) upSource.run(`github:${g.repo}`, placeholder('src-lists', 'Curated lists'), 'github', g.repo, interval('github'));
   upSource.run('adzuna:all', placeholder('src-adzuna', 'Adzuna'), 'adzuna', 'all', interval('adzuna'));
   upSource.run('jooble:all', placeholder('src-jooble', 'Jooble'), 'jooble', 'all', interval('jooble'));
-  for (const t of criteria.sources.workday.tenants) upSource.run(`workday:${t.key}`, placeholder(`src-workday-${t.key}`, t.name), 'workday', t.key, interval('workday'));
+  for (const ch of discordChannels()) upSource.run(`discord:${ch}`, placeholder('src-discord', 'Discord job feeds'), 'discord', ch, interval('discord'));
+  // Workday tenants used to hang off placeholder companies; drop any that nothing points at any more.
+  conn.prepare("DELETE FROM companies WHERE slug LIKE 'src-workday-%' AND slug NOT IN (SELECT company_slug FROM sources) AND slug NOT IN (SELECT company_slug FROM jobs)").run();
 }
 
-type SourceRow = { id: string; company_slug: string; type: SourceType; board: string; interval_min: number; last_run_at: string | null; etag?: string | null; last_modified?: string | null; fail_count?: number };
+type SourceRow = { id: string; company_slug: string; type: SourceType; board: string; interval_min: number; last_run_at: string | null; etag?: string | null; last_modified?: string | null; fail_count?: number; last_count?: number | null };
 
 
 export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ found: number; added: number; updated: number; closed: number; notModified?: boolean; skipped?: boolean; message?: string }> {
@@ -82,11 +85,13 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
     const listings = board.listings.filter((l) => roleKindOf(l.title, l.employmentType));
     type Prev = Pick<StoredJob, 'content_hash' | 'sem_points' | 'sem_hash' | 'review' | 'review_hash'>;
     const existing = new Map((conn.prepare('SELECT id, content_hash, sem_points, sem_hash, review, review_hash FROM jobs WHERE source_id = ?').all(src.id) as (Prev & { id: string })[]).map((r) => [r.id, r as Prev]));
+    // A source's first successful pass only records what is already open: those jobs aren't "new", so they never alert.
+    const baseline = src.last_count == null && existing.size === 0 ? 1 : 0;
     const aliases = new Set((conn.prepare('SELECT s.job_id FROM job_sources s JOIN jobs j ON j.id = s.job_id WHERE s.source_id = ? AND j.source_id != ?').all(src.id, src.id) as { job_id: string }[]).map((r) => r.job_id));
     const upsert = conn.prepare(`INSERT INTO jobs (id, source_id, company_slug, title, url, locations, places, country, city, remote, work_mode,
       employment_type, term, pay, pay_text, deadline, posted_at, first_seen_at, last_seen_at, description, summary, skills, majors, qualifications,
-      dedupe_key, content_hash, updated_at, ${EVAL_COLS.join(', ')})
-      VALUES (${Array(24 + 3 + EVAL_COLS.length).fill('?').join(', ')})
+      dedupe_key, content_hash, updated_at, baseline, ${EVAL_COLS.join(', ')})
+      VALUES (${Array(24 + 4 + EVAL_COLS.length).fill('?').join(', ')})
       ON CONFLICT(id) DO UPDATE SET title = excluded.title, url = excluded.url, locations = excluded.locations, places = excluded.places,
       country = excluded.country, city = excluded.city, remote = excluded.remote, work_mode = excluded.work_mode,
       employment_type = excluded.employment_type, term = excluded.term, pay = excluded.pay, pay_text = excluded.pay_text,
@@ -111,7 +116,7 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
       const prev = existing.get(jobId);
       const carried = prev ? storedContext({ ...prev, content_hash: prev.content_hash === hash ? hash : null }) : {};
       const ev = evaluate({ title: n.title, company: companyName, locations: n.locations, text: n.description, employmentType: l.employmentType, posted: n.posted_at }, { rates: fx, ...carried });
-      if (lead && !ev.passes) continue; // lead lists keep only what passes; a job that stops passing closes after N misses
+      if (lead && !ev.passes && !criteria.sources.keepAllLeads) continue; // unless keepAllLeads, lead lists keep only what passes; a job that stops passing closes after N misses
       seen.add(jobId);
       const companySlug = l.company?.trim() ? ensureCompany(companyName) : src.company_slug;
       const key = dedupeKey(companyName, n.title, n.locations);
@@ -128,7 +133,7 @@ export async function collectSource(src: SourceRow, rates?: Rates): Promise<{ fo
       const employmentType = ev.roleKind === 'new_grad' ? 'New Grad' : n.employment_type;
       upsert.run(jobId, src.id, companySlug, n.title, n.url, JSON.stringify(n.locations), JSON.stringify(n.places), n.country, n.city,
         n.remote, n.work_mode, employmentType, n.term, n.pay, n.pay_text, n.deadline, n.posted_at, at, at, n.description, n.summary,
-        JSON.stringify(n.skills), JSON.stringify(n.majors), JSON.stringify(n.qualifications), key, hash, changed ? at : null,
+        JSON.stringify(n.skills), JSON.stringify(n.majors), JSON.stringify(n.qualifications), key, hash, changed ? at : null, baseline,
         ...EVAL_COLS.map((c) => cols[c]));
       addRef.run(jobId, src.id, urlKey, at);
     }
@@ -188,7 +193,7 @@ export function matchAlerts(): number {
   const conn = db();
   const searches = conn.prepare("SELECT * FROM saved_searches WHERE alerts != 'off'").all() as { id: string; user_id: string; query: string; last_checked_at: string }[];
   const insert = conn.prepare('INSERT OR IGNORE INTO notifications (id, user_id, saved_search_id, job_id, created_at) VALUES (?, ?, ?, ?, ?)');
-  const fresh = conn.prepare(`${JOB_SELECT} WHERE j.closed_at IS NULL AND j.first_seen_at > ?`);
+  const fresh = conn.prepare(`${JOB_SELECT} WHERE j.closed_at IS NULL AND j.baseline = 0 AND j.first_seen_at > ?`);
   let created = 0;
   const at = now();
   for (const s of searches) {

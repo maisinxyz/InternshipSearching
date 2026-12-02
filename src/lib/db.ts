@@ -67,7 +67,9 @@ const ADDED_COLUMNS: Record<string, string[]> = {
     'role_kind TEXT', 'category TEXT', 'dedupe_key TEXT', 'content_hash TEXT', 'updated_at TEXT', "status TEXT NOT NULL DEFAULT 'open'",
     'miss_count INTEGER NOT NULL DEFAULT 0', 'passes INTEGER', 'score REAL', "badges TEXT NOT NULL DEFAULT '[]'", "reasons TEXT NOT NULL DEFAULT '{}'",
     'pay_cad_month REAL', 'pay_parse TEXT', 'remote_scope TEXT', 'review TEXT', 'review_hash TEXT', 'sem_points REAL NOT NULL DEFAULT 0', 'sem_hash TEXT', 'tier INTEGER',
+    'baseline INTEGER NOT NULL DEFAULT 0', // 1 = recorded on its source's first pass (already open, so never alerted)
   ],
+  notifications: ['pushed_at TEXT'],
   sources: ['etag TEXT', 'last_modified TEXT', 'fail_count INTEGER NOT NULL DEFAULT 0'],
 };
 const EXTRA_SCHEMA = `

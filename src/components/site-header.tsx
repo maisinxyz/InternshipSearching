@@ -12,7 +12,7 @@ const menuLink = 'block rounded-xl px-3 py-2 text-sm font-medium text-ink hover:
 const navBtn = 'inline-flex items-center gap-1 rounded-full px-3 py-2 text-sm font-semibold text-ink/80 hover:text-ink hover:bg-canvas';
 
 export const APP_NAV = [
-  { label: 'Jobs', items: [{ href: '/internships', label: 'Internships' }, { href: '/saved', label: 'Saved Jobs' }, { href: '/tracker', label: 'Job Tracker' }, { href: '/searches', label: 'Saved Searches & Alerts' }] },
+  { label: 'Jobs', items: [{ href: '/internships', label: 'Internships' }, { href: '/saved', label: 'Saved Jobs' }, { href: '/tracker', label: 'Job Tracker' }, { href: '/searches', label: 'Alerts & Saved Searches' }] },
   { label: 'AI Builder', items: [{ href: '/resume-builder', label: 'Resume Builder' }, { href: '/cover-builder', label: 'Cover Builder' }] },
   { label: 'Networking', items: [{ href: '/contacts', label: 'My Contacts' }] },
 ];

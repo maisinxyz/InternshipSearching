@@ -158,7 +158,14 @@ export const criteria = {
       { repo: 'SimplifyJobs/Summer2027-Internships', branch: 'dev', enabled: true },
       { repo: 'SimplifyJobs/New-Grad-Positions', branch: 'dev', enabled: true },
       { repo: 'vanshb03/Summer2027-Internships', branch: 'main', enabled: true },
+      { repo: 'vanshb03/New-Grad-2027', branch: 'main', enabled: true }, // MIT
+      // The *2026 repos now redirect to the 2027 ones above, so they aren't listed separately.
     ],
+    // Store every posting from lead sources (GitHub lists, aggregators, Discord), not only those passing My Criteria.
+    // The board shows them all; the "My Criteria" preset still filters to passing ones.
+    keepAllLeads: true,
+    // Discord channels read by your own bot. Ids and token come from env (DISCORD_CHANNEL_IDS, DISCORD_BOT_TOKEN); see docs/discord.md.
+    discord: { maxAgeDays: 30, maxPages: 10 },
     // Official aggregator APIs; each needs a free key in .env.local (ADZUNA_APP_ID + ADZUNA_APP_KEY, JOOBLE_API_KEY) and is skipped without one.
     adzuna: {
       country: 'ca',
@@ -167,19 +174,55 @@ export const criteria = {
       queries: [{ what: 'intern software engineer', where: 'Vancouver' }, { what: 'co-op engineer', where: 'British Columbia' }, { what: 'firmware embedded intern', where: 'Canada' }, { what: 'robotics intern', where: 'Canada' }],
     },
     jooble: { queries: [{ keywords: 'intern engineer', location: 'Vancouver, BC' }, { keywords: 'co-op engineer', location: 'British Columbia' }, { keywords: 'embedded firmware intern', location: 'Canada' }] },
-    // Workday career sites call undocumented per-company JSON endpoints. That is a gray area under their terms, so it is off by default.
+    // ---- Big-tech career sites ------------------------------------------------------------------------------------
+    // These read the same JSON the companies' own public career pages load in your browser, at a gentle rate, for
+    // personal use. They catch postings the moment they hit the career site, usually before job boards and lists pick
+    // them up. Nothing here can see roles a company hasn't published. Turn any of them off with `enabled: false`.
+    //
+    // Workday: each run asks the site which of its location filters are in Canada and searches only those (Vancouver,
+    // other Canadian cities and "Canada, Remote"). A tenant with no Canadian locations returns nothing.
     workday: {
-      enabled: false,
-      maxPages: 5,
-      searches: ['intern', 'co-op', 'new grad'],
-      tenants: [{ key: 'nvidia', name: 'NVIDIA', host: 'nvidia.wd5.myworkdayjobs.com', tenant: 'nvidia', site: 'NVIDIAExternalCareerSite' }],
+      enabled: true,
+      maxPages: 5, // 20 postings per page, per tenant
+      locationPattern: 'canada|british columbia|vancouver|burnaby', // which location filters to search
+      // Used only when a tenant exposes no location filters at all.
+      fallbackSearches: ['intern', 'co-op', 'new grad', 'graduate'],
+      // To add one: open the company's *.myworkdayjobs.com careers page; the URL gives host, tenant and site.
+      tenants: [
+        { key: 'nvidia', name: 'NVIDIA', host: 'nvidia.wd5.myworkdayjobs.com', tenant: 'nvidia', site: 'NVIDIAExternalCareerSite', domain: 'nvidia.com', industry: 'Semiconductors', size: 'Enterprise (10,000+)' },
+        { key: 'intel', name: 'Intel', host: 'intel.wd1.myworkdayjobs.com', tenant: 'intel', site: 'External', domain: 'intel.com', industry: 'Semiconductors', size: 'Enterprise (10,000+)' },
+        { key: 'marvell', name: 'Marvell', host: 'marvell.wd1.myworkdayjobs.com', tenant: 'marvell', site: 'MarvellCareers', domain: 'marvell.com', industry: 'Semiconductors', size: 'Large (1,001–10,000)' },
+        { key: 'salesforce', name: 'Salesforce', host: 'salesforce.wd12.myworkdayjobs.com', tenant: 'salesforce', site: 'External_Career_Site', domain: 'salesforce.com', industry: 'Software', size: 'Enterprise (10,000+)' },
+      ],
     },
+    // Eightfold "PCSX" career sites (Microsoft, Qualcomm). They rate-limit hard, so they're polled slowly and only for
+    // student / early-career searches in Canada.
+    eightfold: {
+      enabled: true,
+      location: 'Canada',
+      queries: ['intern', 'co-op', 'new grad', 'university graduate'],
+      pageSize: 20,
+      maxPages: 3,
+      requestGapMs: 3000, // extra pause between requests to the same site
+      tenants: [
+        { key: 'microsoft', name: 'Microsoft', host: 'apply.careers.microsoft.com', domain: 'microsoft.com', industry: 'Software', size: 'Enterprise (10,000+)' },
+        { key: 'qualcomm', name: 'Qualcomm', host: 'careers.qualcomm.com', domain: 'qualcomm.com', industry: 'Semiconductors', size: 'Enterprise (10,000+)' },
+      ],
+    },
+    // amazon.jobs search (Amazon and AWS), Canadian postings only.
+    amazon: { enabled: true, country: 'CAN', queries: ['intern', 'co-op', 'new grad', 'university'], pageSize: 100, maxPages: 3 },
+    // Google careers (Google, DeepMind, Waymo, Wing...) for Canada at the intern and early-career levels.
+    // The job list is read from data embedded in the public results page, so a redesign of that page can break it.
+    google: { enabled: true, location: 'Canada', levels: ['INTERN_AND_APPRENTICE', 'EARLY'], maxPages: 3 },
   },
 
   // ---- Refresh and scheduling ---------------------------------------------------
   schedule: {
     defaultIntervalMin: 360, // 6 hours
-    perType: { greenhouse: 60, lever: 60, ashby: 60, workable: 60, smartrecruiters: 60, workday: 120, github: 180, adzuna: 720, jooble: 720 } as Record<string, number>,
+    perType: {
+      greenhouse: 30, lever: 30, ashby: 30, workable: 30, smartrecruiters: 30, github: 30, adzuna: 720, jooble: 720, discord: 5,
+      workday: 60, amazon: 30, google: 60, eightfold: 120, // big-tech career sites
+    } as Record<string, number>,
     staleAfterIntervals: 3, // a source is "stale" when not refreshed within this many intervals
     closeAfterMisses: 3, // consecutive successful runs a posting must be absent before it's closed
     staleJobDays: 90, // postings older than this (by posted date) are dropped from My Criteria
@@ -205,7 +248,14 @@ export const criteria = {
   },
 
   // ---- Alerts -----------------------------------------------------------------------
-  alerts: { minScore: 40 }, // notify (email / webhook) only for new jobs at or above this
+  // Alerts are built on the Alerts page (/searches). Delivery: the in-app bell always; push via ntfy when NTFY_TOPIC is
+  // set; email via Resend when RESEND_API_KEY + ALERT_FROM_EMAIL + ALERT_TO_EMAIL are set. See docs/notifications.md.
+  alerts: {
+    timezone: 'America/Vancouver', // daily digests and quiet hours use this clock, wherever the server runs
+    digestHour: 8, // daily-digest alerts go out once a day, on the first check at or after this hour
+    maxPushesPerPass: 5, // more new matches than this in one check are sent as a single summary push
+    maxAgeHours: 48, // matches older than this are never pushed or emailed (e.g. after turning a channel on)
+  },
 };
 
 export type Criteria = typeof criteria;

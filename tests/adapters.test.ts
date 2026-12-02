@@ -6,7 +6,7 @@ import { parsePay } from '../src/lib/facts/pay.ts';
 
 const json = (data: unknown) => Response.json(data);
 const stub = (routes: (url: string, init?: RequestInit) => Response) => vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => routes(String(url), init)));
-afterEach(() => { vi.unstubAllGlobals(); delete process.env.ADZUNA_APP_ID; delete process.env.ADZUNA_APP_KEY; delete process.env.JOOBLE_API_KEY; criteria.sources.workday.enabled = false; });
+afterEach(() => { vi.unstubAllGlobals(); delete process.env.ADZUNA_APP_ID; delete process.env.ADZUNA_APP_KEY; delete process.env.JOOBLE_API_KEY; criteria.sources.workday.enabled = true; });
 
 describe('ATS adapters', () => {
   it('workable: maps locations, remote and description', async () => {
@@ -73,17 +73,23 @@ describe('lead lists and aggregators', () => {
   }, 30_000);
 });
 
-describe('workday (opt-in)', () => {
-  it('is off by default', async () => {
+describe('workday', () => {
+  it('can be switched off', async () => {
+    criteria.sources.workday.enabled = false;
     await expect(adapters.workday('nvidia', {})).rejects.toBeInstanceOf(NotConfigured);
   });
-  it('lists then expands matching postings when enabled', async () => {
+  it('searches only Canadian locations, then expands matching postings', async () => {
     criteria.sources.workday.enabled = true;
-    criteria.sources.workday.searches = ['intern'];
-    stub((url, init) => init?.method === 'POST'
-      ? json({ total: 2, jobPostings: [{ title: 'DFT Intern - 2027', externalPath: '/job/CA-Toronto/DFT-Intern_JR1', locationsText: 'Canada, Toronto', postedOn: 'Posted 3 Days Ago' }, { title: 'Director, Tax', externalPath: '/job/x/Director_JR2', locationsText: 'US' }] })
-      : json({ jobPostingInfo: { jobDescription: '<p>Design for test.</p>', location: 'Canada, Toronto', externalUrl: 'https://nv/job/JR1', jobReqId: 'JR1', timeType: 'Full time' } }));
+    const bodies: { appliedFacets: Record<string, string[]>; searchText: string; limit: number }[] = [];
+    stub((url, init) => {
+      if (init?.method !== 'POST') return json({ jobPostingInfo: { jobDescription: '<p>Design for test.</p>', location: 'Canada, Toronto', externalUrl: 'https://nv/job/JR1', jobReqId: 'JR1', timeType: 'Full time' } });
+      const body = JSON.parse(String(init.body));
+      bodies.push(body);
+      if (body.limit === 1) return json({ total: 900, facets: [{ facetParameter: 'locationHierarchy1', values: [{ descriptor: 'Canada', id: 'CA1', count: 18 }, { descriptor: 'United States', id: 'US1' }] }] });
+      return json({ total: 2, jobPostings: [{ title: 'DFT Intern - 2027', externalPath: '/job/CA-Toronto/DFT-Intern_JR1', locationsText: 'Canada, Toronto', postedOn: 'Posted 3 Days Ago' }, { title: 'Director, Tax', externalPath: '/job/x/Director_JR2', locationsText: 'Canada, Toronto' }] });
+    });
     const r = await adapters.workday('nvidia', {});
+    expect(bodies[1]).toMatchObject({ appliedFacets: { locationHierarchy1: ['CA1'] }, searchText: '' });
     expect(r.listings).toHaveLength(1);
     expect(r.listings[0]).toMatchObject({ identity: 'JR1', company: 'NVIDIA', url: 'https://nv/job/JR1', text: 'Design for test.' });
   }, 30_000);

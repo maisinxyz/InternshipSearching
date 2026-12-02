@@ -41,6 +41,15 @@ describe('filters', () => {
     expect(sourceGroup('adzuna:all')).toBe('aggregator');
     expect(sourceGroup('lever:kepler')).toBe('ats');
   });
+  it('matches any of several keywords as whole words', () => {
+    const fw = { ...job, title: 'Embedded Software Intern', description: 'You will write C++ drivers and bring up FPGA boards.' };
+    expect(matches(fw, { ...EMPTY, kw: ['fpga', 'robotics'] }, at)).toBe(true);
+    expect(matches(fw, { ...EMPTY, kw: ['c++'] }, at)).toBe(true);
+    expect(matches(fw, { ...EMPTY, kw: ['ML'] }, at)).toBe(false); // not inside "HTML" or other words
+    expect(matches({ ...fw, description: 'HTML and XML' }, { ...EMPTY, kw: ['ML'] }, at)).toBe(false);
+    expect(matches(fw, { ...EMPTY, kw: ['bring up'] }, at)).toBe(true);
+    expect(parseFilters(new URLSearchParams(toQuery({ ...EMPTY, kw: ['FPGA', 'embedded Linux'] }))).kw).toEqual(['FPGA', 'embedded Linux']);
+  });
   it('hides jobs you hid unless asked', () => {
     const hidden = new Set([job.id]);
     expect(matches(job, EMPTY, at, { hidden })).toBe(false);

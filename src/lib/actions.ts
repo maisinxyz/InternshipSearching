@@ -89,6 +89,48 @@ export async function updateSearchAlerts(searchId: string, alerts: string) {
   revalidatePath('/searches');
 }
 
+/** Builds an alert from the Alerts page form: job types, fields, companies, keywords and where. Stored as a saved search. */
+const alertForm = z.object({
+  name: z.string().trim().max(80),
+  kind: z.array(z.enum(['internship', 'co-op', 'new_grad'])),
+  cat: z.array(z.enum(['firmware', 'embedded', 'robotics', 'low-level', 'hardware', 'software', 'engineering', 'other'])),
+  where: z.array(z.enum(['local', 'remote', 'relocation', 'visa', 'worth_relocating'])),
+  company: z.array(z.string().regex(/^[a-z0-9-]+$/)).max(200),
+  kw: z.array(z.string().max(60)).max(30),
+  alerts: alertsSchema,
+});
+
+export async function createAlert(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser('/searches');
+  const parsed = alertForm.safeParse({
+    name: String(form.get('name') ?? ''), kind: form.getAll('kind'), cat: form.getAll('cat'), where: form.getAll('where'), company: form.getAll('company'),
+    kw: String(form.get('kw') ?? '').split(/[,\n]/).map((k) => k.replace(/\|/g, ' ').trim()).filter(Boolean), alerts: form.get('alerts') ?? 'instant',
+  });
+  if (!parsed.success) return { error: 'Some choices weren’t recognized. Reload the page and try again.' };
+  const a = parsed.data;
+  // "All roles" + explicit choices: the alert means exactly what was ticked, not the board's My Criteria preset.
+  const filters = { ...parseFilters(new URLSearchParams()), preset: 'all' as const, kind: a.kind, cat: a.cat, where: a.where, company: a.company, kw: a.kw };
+  const name = a.name || [a.kind.map((k) => k.replace('_', ' ')).join('/') || 'All roles', a.company.length ? `${a.company.length} companies` : 'any company'].join(' · ');
+  const at = now();
+  db().prepare('INSERT INTO saved_searches (id, user_id, name, query, alerts, last_checked_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id(), user.id, name.slice(0, 80), toQuery(filters), a.alerts, at, at);
+  revalidatePath('/searches');
+  return { ok: `Alert “${name.slice(0, 80)}” created. New matches from now on will notify you.` };
+}
+
+export async function sendTestPush(): Promise<FormState> {
+  await requireUser('/searches');
+  const { pushConfig, sendPush } = await import('./notify');
+  const cfg = pushConfig();
+  if (!cfg) return { error: 'Set NTFY_TOPIC on the server first (see docs/notifications.md).' };
+  try {
+    await sendPush(cfg, { title: 'Test alert', message: 'Push notifications are working. New job matches will arrive like this.', tags: ['white_check_mark'], priority: 3, click: process.env.APP_URL || undefined });
+    return { ok: 'Test push sent. Check your phone or the ntfy app.' };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 export async function deleteSearch(searchId: string) {
   const user = await requireUser('/searches');
   db().prepare('DELETE FROM saved_searches WHERE id = ? AND user_id = ?').run(searchId, user.id);
@@ -110,7 +152,10 @@ export async function refreshNow(): Promise<{ message?: string; error?: string }
     const r = await collectDue(true, () => {}, 'manual');
     revalidatePath('/', 'layout');
     if (r.skipped) return { error: 'A refresh is already running. Try again in a minute.' };
-    return { message: `Checked ${r.checked} sources: ${r.added} new, ${r.updated} updated, ${r.closed} closed${r.failed ? `, ${r.failed} failed` : ''}.` };
+    const { deliverAlerts } = await import('./alerts');
+    const sent = await deliverAlerts();
+    const delivered = sent.pushed || sent.emailed ? ` Sent ${sent.pushed} push and ${sent.emailed} email alerts.` : '';
+    return { message: `Checked ${r.checked} sources: ${r.added} new, ${r.updated} updated, ${r.closed} closed${r.failed ? `, ${r.failed} failed` : ''}.${delivered}` };
   } catch (e) {
     return { error: (e as Error).message };
   }

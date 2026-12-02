@@ -1,0 +1,24 @@
+{
+  "_comment": "Alerts kept in a file, so they work when the app runs headless (GitHub Actions). Synced into the database on every check. Fields: kinds = internship | co-op | new_grad; where = local (Metro Vancouver) | remote (open to Canada) | relocation | visa | worth_relocating (empty = anywhere); locations = country or city names, or Remote (optional, any of); fields = firmware | embedded | robotics | low-level | hardware | software | engineering | other (empty = any); companies = company slugs, lowercase with dashes (empty = any); keywords = any of these words; notify = instant | daily | off. See ONBOARDING.md.",
+  "alerts": [
+    {
+      "name": "Vancouver + remote student roles",
+      "kinds": ["internship", "co-op", "new_grad"],
+      "where": ["local", "remote"],
+      "fields": [],
+      "companies": [],
+      "keywords": [],
+      "notify": "instant"
+    },
+    {
+      "name": "Big tech elsewhere in Canada (daily)",
+      "kinds": ["internship", "co-op", "new_grad"],
+      "where": [],
+      "locations": ["Canada"],
+      "fields": [],
+      "companies": ["nvidia", "microsoft", "google", "amazon", "qualcomm", "intel", "astera-labs", "marvell", "salesforce"],
+      "keywords": [],
+      "notify": "daily"
+    }
+  ]
+}

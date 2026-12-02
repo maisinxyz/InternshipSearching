@@ -26,7 +26,13 @@ export class HttpError extends Error {
 export type Conditional = { etag?: string | null; lastModified?: string | null };
 export type JsonResult = { notModified: true; etag: string | null; lastModified: string | null } | { notModified: false; data: unknown; etag: string | null; lastModified: string | null };
 
-export async function fetchJson(url: string, cond: Conditional = {}, init: RequestInit = {}, fetchImpl: typeof fetch = fetch): Promise<JsonResult> {
+/** Like fetchJson, for pages that embed their data in HTML. Same spacing, retries and backoff; no conditional requests. */
+export async function fetchText(url: string, init: RequestInit = {}, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await fetchJson(url, {}, { ...init, headers: { accept: 'text/html,*/*', ...(init.headers as Record<string, string> | undefined) } }, fetchImpl, 'text');
+  return res.notModified ? '' : (res.data as string);
+}
+
+export async function fetchJson(url: string, cond: Conditional = {}, init: RequestInit = {}, fetchImpl: typeof fetch = fetch, as: 'json' | 'text' = 'json'): Promise<JsonResult> {
   const host = new URL(url).host;
   const headers: Record<string, string> = { 'user-agent': UA, accept: 'application/json', ...(init.headers as Record<string, string> | undefined) };
   if (cond.etag) headers['if-none-match'] = cond.etag;
@@ -47,7 +53,7 @@ export async function fetchJson(url: string, cond: Conditional = {}, init: Reque
         throw lastError;
       }
       if (!res.ok) throw new HttpError(res.status, url); // 4xx other than 429 is permanent: don't retry
-      return { notModified: false, data: await res.json(), etag, lastModified };
+      return { notModified: false, data: as === 'text' ? await res.text() : await res.json(), etag, lastModified };
     } catch (e) {
       if (e instanceof HttpError && e.status < 500 && e.status !== 429) throw e;
       lastError = e;

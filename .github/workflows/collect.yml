@@ -1,0 +1,74 @@
+# Checks every job source on its schedule and sends alerts (ntfy push / email), for free, without a server.
+# The SQLite database lives in the "db-snapshot" release as an encrypted file (scripts/db-sync.ts); DB_KEY decrypts it.
+# Setup and day-to-day use: docs/github-actions.md.
+name: Check jobs and send alerts
+
+on:
+  schedule:
+    - cron: '7,22,37,52 * * * *' # every 15 min; each source is only checked when its own interval (criteria.ts) is due
+  workflow_dispatch: {}
+
+permissions:
+  contents: write # upload the encrypted database to the release; the keepalive commit
+
+concurrency:
+  group: collect # never two runs writing the database at once
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DB_KEY: ${{ secrets.DB_KEY }}
+      DATABASE_PATH: .data/intern-external.sqlite
+      NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      NTFY_SERVER: ${{ secrets.NTFY_SERVER }}
+      NTFY_TOKEN: ${{ secrets.NTFY_TOKEN }}
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      ALERT_FROM_EMAIL: ${{ secrets.ALERT_FROM_EMAIL }}
+      ALERT_TO_EMAIL: ${{ secrets.ALERT_TO_EMAIL }}
+      APP_URL: ${{ secrets.APP_URL }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+      ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
+      JOOBLE_API_KEY: ${{ secrets.JOOBLE_API_KEY }}
+      DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
+      DISCORD_CHANNEL_IDS: ${{ secrets.DISCORD_CHANNEL_IDS }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      # Fails the run (and skips saving) if the snapshot can't be decrypted, so a bad key never overwrites good data.
+      - name: Restore database
+        id: restore
+        run: node --experimental-strip-types scripts/db-sync.ts restore
+
+      - name: Check sources and send alerts
+        run: node --experimental-strip-types scripts/collect.ts --due
+
+      # Saved even when a source or a notification failed, so new jobs and "already alerted" marks aren't lost.
+      - name: Save database
+        if: always() && steps.restore.outcome == 'success'
+        run: node --experimental-strip-types scripts/db-sync.ts save
+
+      # GitHub pauses scheduled workflows after 60 days without commits. A tiny commit every ~50 quiet days prevents that.
+      - name: Keep the schedule alive
+        if: always()
+        run: |
+          last=$(git log -1 --format=%ct)
+          if [ $(( $(date +%s) - last )) -gt $(( 50 * 86400 )) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            date -u +%Y-%m-%dT%H:%M:%SZ > .github/keepalive
+            git add .github/keepalive
+            git commit -m "Keep scheduled job checks running"
+            git push
+          fi

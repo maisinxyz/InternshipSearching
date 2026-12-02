@@ -2,6 +2,7 @@
 
 export type Filters = {
   q: string;
+  kw: string[]; // any of these keywords, in the title, summary, skills or description (alerts use this)
   preset: 'mine' | 'all'; // "My Criteria" applies every location, role and pay rule from config/criteria.ts
   location: string[]; // country names, city names, or "Remote"
   posted: '' | '1' | '3' | '7' | '30'; // days
@@ -28,7 +29,7 @@ export type JobRow = {
   title: string; city: string | null; country: string | null; remote: number; places: string; locations: string;
   work_mode: string | null; employment_type: string | null; term: string | null; pay: string | null; pay_text: string | null;
   deadline: string | null; posted_at: string | null; first_seen_at: string; updated_at: string | null; closed_at: string | null;
-  summary: string; skills: string; majors: string; url: string; logo: string | null; domain: string | null;
+  summary: string; skills: string; majors: string; url: string; logo: string | null; domain: string | null; description?: string;
   role_kind: string | null; category: string | null; passes: number | null; score: number | null; badges: string; pay_cad_month: number | null; tier: number | null;
 };
 
@@ -40,14 +41,14 @@ export const SRC_LABELS: Record<string, string> = { ats: 'Employer career pages'
 
 export const sourceGroup = (sourceId: string): string => {
   const type = sourceId.split(':')[0];
-  return type === 'github' ? 'lists' : type === 'adzuna' || type === 'jooble' ? 'aggregator' : 'ats';
+  return type === 'github' || type === 'discord' ? 'lists' : type === 'adzuna' || type === 'jooble' ? 'aggregator' : 'ats';
 };
 
 export const EMPTY: Filters = {
-  q: '', preset: 'mine', location: [], posted: '', major: [], company: [], term: [], size: [], mode: [], type: [], pay: '',
+  q: '', kw: [], preset: 'mine', location: [], posted: '', major: [], company: [], term: [], size: [], mode: [], type: [], pay: '',
   where: [], kind: [], cat: [], tier: [], minpay: 0, src: [], sort: 'score', hidden: false,
 };
-const LISTS = ['location', 'major', 'company', 'term', 'size', 'mode', 'type', 'where', 'kind', 'cat', 'tier', 'src'] as const;
+const LISTS = ['kw', 'location', 'major', 'company', 'term', 'size', 'mode', 'type', 'where', 'kind', 'cat', 'tier', 'src'] as const;
 
 export function parseFilters(params: URLSearchParams | Record<string, string | string[] | undefined>): Filters {
   const get = (k: string): string[] => {
@@ -59,6 +60,7 @@ export function parseFilters(params: URLSearchParams | Record<string, string | s
   const minpay = Number(get('minpay')[0]);
   return {
     q: (get('q')[0] ?? '').slice(0, 200),
+    kw: get('kw').map((k) => k.trim().slice(0, 60)).filter(Boolean).slice(0, 30),
     preset: get('preset')[0] === 'all' ? 'all' : 'mine',
     location: get('location'), major: get('major'), company: get('company'), term: get('term'),
     size: get('size'), mode: get('mode'), type: get('type'),
@@ -103,6 +105,10 @@ export function matches(job: JobRow, f: Filters, at = Date.now(), ctx: { hidden?
     const hay = `${job.title} ${job.company_name} ${job.locations} ${job.skills} ${job.industry ?? ''}`.toLowerCase();
     if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w))) return false;
   }
+  if (f.kw.length) {
+    const hay = `${job.title}\n${job.summary}\n${job.skills}\n${job.description ?? ''}`;
+    if (!f.kw.some((k) => keywordRe(k).test(hay))) return false;
+  }
   if (f.location.length) {
     const places: { city: string | null; country: string | null; remote: boolean }[] = JSON.parse(job.places);
     const ok = f.location.some((loc) =>
@@ -127,9 +133,17 @@ export function matches(job: JobRow, f: Filters, at = Date.now(), ctx: { hidden?
   return true;
 }
 
+/** A keyword as a whole word or phrase, case-insensitive ("ML" doesn't match "HTML"; "C++" works). */
+const kwCache = new Map<string, RegExp>();
+export function keywordRe(term: string): RegExp {
+  let re = kwCache.get(term);
+  if (!re) kwCache.set(term, (re = new RegExp(`(?<![a-z0-9])${term.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')}(?![a-z0-9])`, 'i')));
+  return re;
+}
+
 export function describe(f: Filters): string {
-  const parts = [f.q && `"${f.q}"`, f.preset === 'all' ? 'All roles' : 'My Criteria', ...f.location, ...f.term, ...f.major, ...f.mode, ...f.type, ...f.where.map((w) => WHERE_LABELS[w] ?? w), ...f.cat].filter(Boolean);
-  return parts.slice(0, 4).join(' · ');
+  const parts = [f.q && `"${f.q}"`, f.kw.length > 0 && f.kw.slice(0, 3).join(' / '), f.preset === 'all' ? 'All roles' : 'My Criteria', ...f.kind.map((k) => KIND_LABELS[k] ?? k), f.company.length > 0 && `${f.company.length} compan${f.company.length === 1 ? 'y' : 'ies'}`, ...f.location, ...f.term, ...f.major, ...f.mode, ...f.type, ...f.where.map((w) => WHERE_LABELS[w] ?? w), ...f.cat].filter(Boolean);
+  return parts.slice(0, 6).join(' · ');
 }
 
 /** Best match first, then newest; or newest first when sort = recent. */

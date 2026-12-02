@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 process.env.DATABASE_PATH = ':memory:';
 const { db, resetDbForTests } = await import('../src/lib/db.ts');
-const { collectSource, acquireLock, releaseLock, effectiveIntervalMin } = await import('../src/lib/collect.ts');
+const { collectSource, acquireLock, releaseLock, effectiveIntervalMin, matchAlerts } = await import('../src/lib/collect.ts');
 const { criteria } = await import('../config/criteria.ts');
 
 const rates = { CAD: 1, USD: 1.4 };
@@ -92,20 +92,34 @@ describe('multi-company sources', () => {
   const entry = (id: string, company: string, title: string, where: string[], extra = {}) => ({ id, company_name: company, title, url: `https://x/${id}`, locations: where, active: true, is_visible: true, date_posted: Math.floor(Date.now() / 1000) - 86_400, ...extra });
   const listSrc = () => src('github:vanshb03/Summer2027-Internships');
 
-  it('stores only passing postings, under their own companies', async () => {
+  const seedList = () => {
     db().prepare("INSERT INTO companies (slug, name) VALUES ('src-lists', 'Curated lists'), ('tenstorrent', 'Tenstorrent')").run();
     db().prepare("INSERT INTO sources (id, company_slug, type, board) VALUES ('github:vanshb03/Summer2027-Internships', 'src-lists', 'github', 'vanshb03/Summer2027-Internships')").run();
     vi.stubGlobal('fetch', vi.fn(async () => Response.json([
       entry('1', 'Northwind', 'Firmware Engineer Intern', ['Burnaby, BC']),
-      entry('2', 'Initech', 'Software Engineer Intern', ['Chicago, IL']), // out of area, untiered: not stored
+      entry('2', 'Initech', 'Software Engineer Intern', ['Chicago, IL']), // out of area, untiered
       entry('3', 'Tenstorrent', 'Firmware Engineer Intern', ['Santa Clara, CA']), // tier 1: stored under the existing company
       entry('4', 'Contoso', 'Marketing Intern', ['Burnaby, BC']), // not technical
     ])));
+  };
+  const stored = () => db().prepare('SELECT company_slug, passes FROM jobs ORDER BY company_slug').all() as { company_slug: string; passes: number }[];
+
+  it('with keepAllLeads off, stores only passing postings, under their own companies', async () => {
+    seedList();
+    criteria.sources.keepAllLeads = false;
+    try {
+      const r = await collectSource(listSrc(), rates);
+      expect(r).toMatchObject({ found: 2, added: 2 });
+      expect(stored()).toEqual([{ company_slug: 'northwind', passes: 1 }, { company_slug: 'tenstorrent', passes: 1 }]);
+      expect((db().prepare("SELECT name FROM companies WHERE slug = 'northwind'").get() as { name: string }).name).toBe('Northwind');
+    } finally { criteria.sources.keepAllLeads = true; }
+  }, 30_000);
+
+  it('with keepAllLeads on, stores every posting and marks which pass', async () => {
+    seedList();
     const r = await collectSource(listSrc(), rates);
-    expect(r).toMatchObject({ found: 2, added: 2 });
-    const rows = db().prepare('SELECT company_slug, passes FROM jobs ORDER BY company_slug').all() as { company_slug: string; passes: number }[];
-    expect(rows).toEqual([{ company_slug: 'northwind', passes: 1 }, { company_slug: 'tenstorrent', passes: 1 }]);
-    expect((db().prepare("SELECT name FROM companies WHERE slug = 'northwind'").get() as { name: string }).name).toBe('Northwind');
+    expect(r).toMatchObject({ found: 4, added: 4 });
+    expect(stored()).toEqual([{ company_slug: 'contoso', passes: 0 }, { company_slug: 'initech', passes: 0 }, { company_slug: 'northwind', passes: 1 }, { company_slug: 'tenstorrent', passes: 1 }]);
   }, 30_000);
 
   it('skips a source that needs a key without counting a failure', async () => {
@@ -116,6 +130,22 @@ describe('multi-company sources', () => {
     expect(r).toMatchObject({ skipped: true });
     expect(src('adzuna:all')).toMatchObject({ last_status: 'unconfigured', fail_count: 0 });
   });
+});
+
+describe('alert matching', () => {
+  it('never alerts on what a source lists the first time it is checked, only on later additions', async () => {
+    db().prepare("INSERT INTO users (id, email, name, password_hash, created_at) VALUES ('owner', 'owner@local', 'Me', 'x', '2026-01-01')").run();
+    db().prepare("INSERT INTO saved_searches (id, user_id, name, query, alerts, last_checked_at, created_at) VALUES ('s1', 'owner', 'All', 'preset=all', 'instant', '2000-01-01', '2000-01-01')").run();
+    vi.stubGlobal('fetch', vi.fn(async () => board(job(1, 'Firmware Intern', 'Surrey, BC'))));
+    await collectSource(src(), rates);
+    expect(matchAlerts()).toBe(0);
+    // Rewind the search's clock: job 1 must stay quiet because it was recorded on the first pass, not because of timing.
+    db().prepare("UPDATE saved_searches SET last_checked_at = '2000-01-01'").run();
+    vi.stubGlobal('fetch', vi.fn(async () => board(job(1, 'Firmware Intern', 'Surrey, BC'), job(2, 'Robotics Co-op', 'Burnaby, BC'))));
+    await collectSource(src(), rates);
+    expect(matchAlerts()).toBe(1);
+    expect(db().prepare('SELECT job_id FROM notifications').all()).toEqual([{ job_id: 'greenhouse:acme:2' }]);
+  }, 30_000);
 });
 
 describe('scheduling helpers', () => {

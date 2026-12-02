@@ -646,5 +646,69 @@
     "domain": "semios.com",
     "industry": "Agriculture Technology",
     "size": "Startup (1–200)"
+  },
+  {
+    "type": "greenhouse",
+    "board": "asteralabs",
+    "name": "Astera Labs",
+    "domain": "asteralabs.com",
+    "industry": "Semiconductors",
+    "size": "Mid-size (201–1,000)"
+  },
+  {
+    "type": "greenhouse",
+    "board": "dropbox",
+    "name": "Dropbox",
+    "domain": "dropbox.com",
+    "industry": "Software",
+    "size": "Large (1,001–10,000)"
+  },
+  {
+    "type": "greenhouse",
+    "board": "abcellera",
+    "name": "AbCellera",
+    "domain": "abcellera.com",
+    "industry": "Biotechnology",
+    "size": "Mid-size (201–1,000)"
+  },
+  {
+    "type": "ashby",
+    "board": "trulioo",
+    "name": "Trulioo",
+    "domain": "trulioo.com",
+    "industry": "Software",
+    "size": "Mid-size (201–1,000)"
+  },
+  {
+    "type": "ashby",
+    "board": "klue",
+    "name": "Klue",
+    "domain": "klue.com",
+    "industry": "Software",
+    "size": "Startup (1–200)"
+  },
+  {
+    "type": "ashby",
+    "board": "thinkific",
+    "name": "Thinkific",
+    "domain": "thinkific.com",
+    "industry": "Software",
+    "size": "Mid-size (201–1,000)"
+  },
+  {
+    "type": "ashby",
+    "board": "procurify",
+    "name": "Procurify",
+    "domain": "procurify.com",
+    "industry": "Software",
+    "size": "Startup (1–200)"
+  },
+  {
+    "type": "ashby",
+    "board": "visier",
+    "name": "Visier",
+    "domain": "visier.com",
+    "industry": "Software",
+    "size": "Mid-size (201–1,000)"
   }
 ]

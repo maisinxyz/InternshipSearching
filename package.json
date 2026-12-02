@@ -10,10 +10,13 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "collect": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts",
+    "collect:due": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts --due",
     "worker": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/collect.ts --watch",
     "reevaluate": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/reevaluate.ts",
     "calibrate": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/calibrate.ts",
-    "enrich": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/enrich.ts"
+    "enrich": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/enrich.ts",
+    "db:pull": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/db-sync.ts pull",
+    "db:push": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/db-sync.ts push"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",

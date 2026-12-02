@@ -16,7 +16,7 @@ export function NotificationsPanel({ notes, unread }: { notes: Note[]; unread: n
         <Link href="/searches" className="text-xs font-semibold text-brand">Manage</Link>
       </div>
       {notes.length === 0 ? (
-        <p className="px-3 pb-3 text-sm text-muted">No alerts yet. Save a search on the Internships page and we’ll notify you when new roles match.</p>
+        <p className="px-3 pb-3 text-sm text-muted">No alerts yet. Create one on the Alerts page and we’ll notify you when new roles match.</p>
       ) : (
         <ul className="max-h-96 overflow-y-auto">
           {notes.map((n) => (
