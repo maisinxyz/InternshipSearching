@@ -1,0 +1,33 @@
+# Fly.io: one always-on machine (site + collector worker) with a volume for SQLite. See docs/deployment.md.
+app = "intern-external"
+primary_region = "sea"
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  PORT = "8080"
+  DATABASE_PATH = "/data/intern-external.sqlite"
+
+[[mounts]]
+  source = "intern_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # The worker must keep collecting, so the machine never sleeps.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[http_service.checks]]
+    grace_period = "30s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/sign-in"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"

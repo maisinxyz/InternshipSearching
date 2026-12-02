@@ -37,6 +37,37 @@ export async function toggleSave(jobId: string): Promise<boolean> {
   return !removed;
 }
 
+// ---- Hide / applied ----------------------------------------------------------
+export async function setHidden(jobId: string, hidden: boolean): Promise<boolean> {
+  const user = await requireUser('/internships');
+  if (!getJob(jobId)) throw new Error('Job not found');
+  const conn = db();
+  if (hidden) conn.prepare('INSERT OR IGNORE INTO hidden_jobs (user_id, job_id, created_at) VALUES (?, ?, ?)').run(user.id, jobId, now());
+  else conn.prepare('DELETE FROM hidden_jobs WHERE user_id = ? AND job_id = ?').run(user.id, jobId);
+  revalidatePath('/internships');
+  return hidden;
+}
+
+/** Marks a job applied: adds it to the tracker as "applied" (or advances it from "saved"), stamped with today's date. */
+export async function markApplied(jobId: string, applied: boolean): Promise<boolean> {
+  const user = await requireUser('/internships');
+  const job = getJob(jobId);
+  if (!job) throw new Error('Job not found');
+  const conn = db();
+  const at = now();
+  const existing = conn.prepare('SELECT id, stage FROM applications WHERE user_id = ? AND job_id = ?').get(user.id, jobId) as { id: string; stage: string } | undefined;
+  if (applied) {
+    if (!existing) conn.prepare('INSERT INTO applications (id, user_id, job_id, company, title, url, stage, applied_on, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id(), user.id, jobId, job.company_name, job.title, job.url, 'applied', at.slice(0, 10), at, at);
+    else if (existing.stage === 'saved') conn.prepare("UPDATE applications SET stage = 'applied', applied_on = COALESCE(applied_on, ?), updated_at = ? WHERE id = ?").run(at.slice(0, 10), at, existing.id);
+  } else if (existing && existing.stage === 'applied') {
+    conn.prepare("UPDATE applications SET stage = 'saved', applied_on = NULL, updated_at = ? WHERE id = ?").run(at, existing.id);
+  }
+  revalidatePath('/tracker');
+  revalidatePath('/internships');
+  return applied;
+}
+
 // ---- Saved searches & alerts ------------------------------------------------
 const alertsSchema = z.enum(['off', 'daily', 'instant']);
 
@@ -58,6 +89,48 @@ export async function updateSearchAlerts(searchId: string, alerts: string) {
   revalidatePath('/searches');
 }
 
+/** Builds an alert from the Alerts page form: job types, fields, companies, keywords and where. Stored as a saved search. */
+const alertForm = z.object({
+  name: z.string().trim().max(80),
+  kind: z.array(z.enum(['internship', 'co-op', 'new_grad'])),
+  cat: z.array(z.enum(['firmware', 'embedded', 'robotics', 'low-level', 'hardware', 'software', 'engineering', 'other'])),
+  where: z.array(z.enum(['local', 'remote', 'relocation', 'visa', 'worth_relocating'])),
+  company: z.array(z.string().regex(/^[a-z0-9-]+$/)).max(200),
+  kw: z.array(z.string().max(60)).max(30),
+  alerts: alertsSchema,
+});
+
+export async function createAlert(_: FormState, form: FormData): Promise<FormState> {
+  const user = await requireUser('/searches');
+  const parsed = alertForm.safeParse({
+    name: String(form.get('name') ?? ''), kind: form.getAll('kind'), cat: form.getAll('cat'), where: form.getAll('where'), company: form.getAll('company'),
+    kw: String(form.get('kw') ?? '').split(/[,\n]/).map((k) => k.replace(/\|/g, ' ').trim()).filter(Boolean), alerts: form.get('alerts') ?? 'instant',
+  });
+  if (!parsed.success) return { error: 'Some choices weren’t recognized. Reload the page and try again.' };
+  const a = parsed.data;
+  // "All roles" + explicit choices: the alert means exactly what was ticked, not the board's My Criteria preset.
+  const filters = { ...parseFilters(new URLSearchParams()), preset: 'all' as const, kind: a.kind, cat: a.cat, where: a.where, company: a.company, kw: a.kw };
+  const name = a.name || [a.kind.map((k) => k.replace('_', ' ')).join('/') || 'All roles', a.company.length ? `${a.company.length} companies` : 'any company'].join(' · ');
+  const at = now();
+  db().prepare('INSERT INTO saved_searches (id, user_id, name, query, alerts, last_checked_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id(), user.id, name.slice(0, 80), toQuery(filters), a.alerts, at, at);
+  revalidatePath('/searches');
+  return { ok: `Alert “${name.slice(0, 80)}” created. New matches from now on will notify you.` };
+}
+
+export async function sendTestPush(): Promise<FormState> {
+  await requireUser('/searches');
+  const { pushConfig, sendPush } = await import('./notify');
+  const cfg = pushConfig();
+  if (!cfg) return { error: 'Set NTFY_TOPIC on the server first (see docs/notifications.md).' };
+  try {
+    await sendPush(cfg, { title: 'Test alert', message: 'Push notifications are working. New job matches will arrive like this.', tags: ['white_check_mark'], priority: 3, click: process.env.APP_URL || undefined });
+    return { ok: 'Test push sent. Check your phone or the ntfy app.' };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 export async function deleteSearch(searchId: string) {
   const user = await requireUser('/searches');
   db().prepare('DELETE FROM saved_searches WHERE id = ? AND user_id = ?').run(searchId, user.id);
@@ -69,6 +142,23 @@ export async function markNotificationsRead() {
   if (!user) return;
   db().prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(now(), user.id);
   revalidatePath('/', 'layout');
+}
+
+// ---- Refresh ----------------------------------------------------------------
+export async function refreshNow(): Promise<{ message?: string; error?: string }> {
+  await requireUser('/internships');
+  try {
+    const { collectDue } = await import('./collect');
+    const r = await collectDue(true, () => {}, 'manual');
+    revalidatePath('/', 'layout');
+    if (r.skipped) return { error: 'A refresh is already running. Try again in a minute.' };
+    const { deliverAlerts } = await import('./alerts');
+    const sent = await deliverAlerts();
+    const delivered = sent.pushed || sent.emailed ? ` Sent ${sent.pushed} push and ${sent.emailed} email alerts.` : '';
+    return { message: `Checked ${r.checked} sources: ${r.added} new, ${r.updated} updated, ${r.closed} closed${r.failed ? `, ${r.failed} failed` : ''}.${delivered}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
 }
 
 // ---- Job tracker ------------------------------------------------------------

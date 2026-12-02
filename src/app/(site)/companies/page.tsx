@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export default function CompaniesPage() {
   const rows = db().prepare(`SELECT c.slug, c.name, c.logo, c.industry, COUNT(j.id) AS n FROM companies c
-    LEFT JOIN jobs j ON j.company_slug = c.slug AND j.closed_at IS NULL GROUP BY c.slug ORDER BY n DESC, c.name`).all() as { slug: string; name: string; logo: string | null; industry: string | null; n: number }[];
+    LEFT JOIN jobs j ON j.company_slug = c.slug AND j.closed_at IS NULL WHERE c.slug NOT LIKE 'src-%' GROUP BY c.slug HAVING c.domain IS NOT NULL OR n > 0 ORDER BY n DESC, c.name`).all() as { slug: string; name: string; logo: string | null; industry: string | null; n: number }[];
   return (
     <div className="mx-auto max-w-6xl px-4 py-12 sm:px-6">
       <h1 className="font-display text-3xl font-extrabold tracking-tight">Companies</h1>

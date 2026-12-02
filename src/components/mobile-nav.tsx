@@ -4,7 +4,7 @@ import { Menu, X } from 'lucide-react';
 import { useState } from 'react';
 
 const APP = [
-  ['Jobs', [['/internships', 'Internships'], ['/saved', 'Saved Jobs'], ['/tracker', 'Job Tracker'], ['/searches', 'Saved Searches & Alerts']]],
+  ['Jobs', [['/internships', 'Internships'], ['/saved', 'Saved Jobs'], ['/tracker', 'Job Tracker'], ['/searches', 'Alerts & Saved Searches']]],
   ['AI Builder', [['/resume-builder', 'Resume Builder'], ['/cover-builder', 'Cover Builder']]],
   ['Networking', [['/contacts', 'My Contacts']]],
   ['Account', [['/profile', 'Profile'], ['/resources', 'Resources']]],

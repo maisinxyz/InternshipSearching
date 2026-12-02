@@ -9,6 +9,7 @@ import { formatDate, MODE_LABEL, placeLabel, postedLabel } from '@/lib/format';
 import { CompanyLogo } from '@/components/company-logo';
 import { SaveButton } from '@/components/save-button';
 import { Description } from '@/components/description';
+import { MatchDetails } from '@/components/match-details';
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const job = getJob(decodeURIComponent((await params).id));
@@ -91,6 +92,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
                 <Link href={`/cover-builder${builderQs}`} className="btn-ghost">Build Cover</Link>
               </div>
             </div>
+            <MatchDetails job={job} />
             <div className="card p-5 text-sm">
               <p className="flex items-center gap-2 font-semibold"><Building2 className="size-4" aria-hidden /> About {job.company_name}</p>
               <dl className="mt-3 space-y-2 text-muted">

@@ -1,0 +1,17 @@
+{
+  "_comment": "Tier lists drive the 'worth relocating' rule: tier 1 always passes; tier 2 passes only when stated pay clears pay.minCadPerMonth. Names are matched against companies.json names (case-insensitive). Edit freely.",
+  "tier1": [
+    "Tenstorrent", "SpaceX", "Palantir", "Anthropic", "OpenAI", "Stripe", "Databricks", "Cloudflare", "Figma", "Waymo", "Zoox",
+    "Nuro", "Figure AI", "Neuralink", "Rocket Lab", "Shield AI", "Cerebras", "Etched", "SambaNova", "Astranis", "Jane Street",
+    "Jump Trading", "Coinbase", "Datadog", "Notion", "Cohere", "Planet Labs", "Physical Intelligence", "Scale AI",
+    "Perplexity", "Ursa Major", "Apptronik", "Agility Robotics", "Divergent", "Kepler Communications", "Verkada", "Samsara",
+    "NVIDIA", "Google", "Microsoft", "Amazon", "Qualcomm", "Intel", "Astera Labs"
+  ],
+  "tier2": [
+    "Airbnb", "Lyft", "DoorDash", "Pinterest", "Reddit", "Roblox", "MongoDB", "Snowflake", "Robinhood", "Ramp", "Plaid",
+    "Twitch", "Instacart", "Affirm", "Elastic", "Okta", "Twilio", "Duolingo", "Faire", "1Password", "Hootsuite",
+    "Kodiak Robotics", "Motional", "Formlabs", "Lucid Motors", "Geotab", "Later", "Harvey", "Wealthsimple", "Point72", "DRW",
+    "IMC Trading", "Virtu Financial", "Akuna Capital", "Sigma Computing", "Vercel", "ClickUp", "Modal", "Gusto", "SoFi",
+    "Squarespace", "Oscar Health", "AppLovin", "Marvell", "Salesforce", "Dropbox"
+  ]
+}

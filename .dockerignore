@@ -1,0 +1,13 @@
+node_modules
+.next
+.data
+.env*
+.git
+.codex
+.cursor
+.gemini
+.claude
+MSE-Course-schedule
+tests
+*.tsbuildinfo
+*.sqlite*
